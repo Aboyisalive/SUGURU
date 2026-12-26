@@ -71,6 +71,8 @@ sit at 2–2.5, Getsuga at 2, and idle is neutral at 1. See
 devicePixelRatio is capped at 1.5 (renderer, bloom composer, overlay,
 point-size cap); bloom runs at half the drawing-buffer resolution
 (its mip chain starts at a quarter); and rendering is deliberately
+strength scaled per technique (near-off for Convergence/idle so the
+tiny white point and the confirmed starfield stay untouched), and
 paced to **60fps everywhere** — on a 120Hz display every other rAF is
 skipped, so the local experience matches the deployed one. The debug
 panel (Debug button) shows **Render FPS (60 cap)** — actual rendered

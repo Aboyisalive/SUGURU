@@ -127,3 +127,37 @@ export class FpsMeter {
     return this.currentFps
   }
 }
+
+/**
+ * Bloom tuning. Screenshot review (2026-12-26) showed a uniform bloom
+ * strength blows the Convergence point — all 14k particles in a tiny
+ * disc — into a screen-filling sun and washes the black background
+ * grey. So bloom strength is scaled per technique: near-off for
+ * Convergence (the point must stay a very very small white point) and
+ * idle (confirmed look, do not change it), full only for the dense
+ * Blue/Red/Purple forms whose cores should halo. Threshold is high so
+ * only bright cores bloom, not the dispersed starfield.
+ */
+export const BLOOM_BASE_STRENGTH = 0.32
+export const BLOOM_RADIUS = 0.3
+export const BLOOM_THRESHOLD = 0.75
+
+export const BLOOM_SCALE: Record<string, number> = {
+  idle: 0.3,
+  converge: 0.06,
+  blue: 1,
+  red: 1,
+  'blue-red': 1,
+  purple: 1.1,
+  'gojo-domain': 0.7,
+  'sukuna-domain': 0.7,
+  getsuga: 0.7,
+  bankai: 0.7,
+  rasengan: 0.7,
+  'rasen-shuriken': 0.7,
+}
+
+/** Bloom strength for a technique id (unknown ids get the base). */
+export function bloomStrengthFor(techniqueId: string): number {
+  return BLOOM_BASE_STRENGTH * (BLOOM_SCALE[techniqueId] ?? 1)
+}

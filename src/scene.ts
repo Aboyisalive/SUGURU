@@ -7,22 +7,22 @@ import { createTechniques, ParticlePool, type EffectContext, type ParticleEffect
 import { dampGlowStrength } from './effects/glow'
 import { TRANSITION_SECONDS } from './effects/transition'
 import { AmbientBackdrop } from './effects/ambientBackdrop'
-import { FramePacer, bloomSize, cappedPixelRatio } from './perf'
+import {
+  BLOOM_RADIUS,
+  BLOOM_THRESHOLD,
+  FramePacer,
+  bloomSize,
+  bloomStrengthFor,
+  cappedPixelRatio,
+} from './perf'
 import { TECHNIQUES } from './techniques/registry'
 import type { TechniqueId } from './techniques/types'
 
 const CAMERA_Z = 14
 const CAMERA_FOV = 58
 
-/**
- * Half-resolution bloom tuning (see perf.ts bloomSize): threshold high
- * enough that idle's dispersed stars stay near-unchanged and only
- * bright cores/dense forms halo; strength/radius modest so the sharp
- * star points keep their hard cores under a soft glow.
- */
-const BLOOM_STRENGTH = 0.55
-const BLOOM_RADIUS = 0.45
-const BLOOM_THRESHOLD = 0.6
+// Half-resolution bloom tuning lives in perf.ts (per-technique strength
+// scaling: near-off for Convergence/idle, full for Blue/Red/Purple).
 
 /**
  * Three.js scene on a full black canvas.
@@ -82,6 +82,8 @@ export class Scene {
   private activeAge = 0
   /** Live (damped) glow strength, eased toward the active technique's target. */
   private glowStrength = TECHNIQUES.idle.glowStrength
+  /** Live (damped) bloom strength, eased toward the active technique's scale. */
+  private bloomStrength = bloomStrengthFor('idle')
   /** Live (damped) point size/hardness, eased toward the active technique's registry values. */
   private pointSize = TECHNIQUES.idle.pointSize
   private hardEdge = TECHNIQUES.idle.hardEdge
@@ -115,7 +117,7 @@ export class Scene {
     const bloom = bloomSize(window.innerWidth, window.innerHeight, this.pixelRatio)
     this.bloomPass = new UnrealBloomPass(
       new THREE.Vector2(bloom.width, bloom.height),
-      BLOOM_STRENGTH,
+      bloomStrengthFor('idle'),
       BLOOM_RADIUS,
       BLOOM_THRESHOLD,
     )
@@ -253,6 +255,11 @@ export class Scene {
       this.pointSize = dampGlowStrength(this.pointSize, TECHNIQUES[this.active.id].pointSize, dt)
       this.hardEdge = dampGlowStrength(this.hardEdge, TECHNIQUES[this.active.id].hardEdge, dt)
       this.pool.setPointStyle(this.pointSize, this.hardEdge)
+      // Bloom strength damps per technique too: Convergence/idle stay
+      // near-unbloomed (tiny point / confirmed starfield), dense forms
+      // get the full halo. No pop on switches.
+      this.bloomStrength = dampGlowStrength(this.bloomStrength, bloomStrengthFor(this.active.id), dt)
+      this.bloomPass.strength = this.bloomStrength
       // Idle ambience (nebula/shooting star/sway) fades down under a
       // technique so it never competes with the effect.
       const ambienceTarget = this.active.id === 'idle' ? 1 : 0.1

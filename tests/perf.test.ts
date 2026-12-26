@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import {
+  BLOOM_BASE_STRENGTH,
   FRAME_INTERVAL_MS,
   FpsMeter,
   FramePacer,
   MAX_PIXEL_RATIO,
   bloomSize,
+  bloomStrengthFor,
   cappedPixelRatio,
 } from '../src/perf.ts'
 
@@ -120,5 +122,16 @@ describe('FpsMeter (measures, never caps)', () => {
     assert.equal(meter.record(0), 0)
     assert.equal(meter.record(100), 0)
     assert.equal(meter.fps, 0)
+  })
+})
+
+describe('per-technique bloom strength', () => {
+  it('Convergence and idle stay near-unbloomed; dense forms get full bloom', () => {
+    assert.ok(bloomStrengthFor('converge') < 0.03, `converge ${bloomStrengthFor('converge')}`)
+    assert.ok(bloomStrengthFor('idle') < bloomStrengthFor('blue') * 0.5)
+    assert.equal(bloomStrengthFor('blue'), BLOOM_BASE_STRENGTH)
+    assert.equal(bloomStrengthFor('red'), BLOOM_BASE_STRENGTH)
+    assert.ok(bloomStrengthFor('purple') >= BLOOM_BASE_STRENGTH)
+    assert.equal(bloomStrengthFor('unknown-id'), BLOOM_BASE_STRENGTH)
   })
 })
