@@ -23,10 +23,10 @@ export class BlueEffect extends BaseTechniqueEffect {
       const m = i % 20
       this.segment[i] = m < 11 ? 0 : m < 17 ? 1 : 2 // 0 shell, 1 inflow, 2 core
       if (this.segment[i] === 0) {
-        // Jagged radius baked from the direction (0.75..1.25), over pattern+3.
+        // Jagged radius baked from the direction (0.82..1.18), over pattern+3.
         const i4 = i * 4
         const g = 0.5 + 0.5 * Math.sin(this.pattern[i4] * 12.9 + this.pattern[i4 + 1] * 7.7) * Math.sin(this.pattern[i4 + 2] * 15.3 - this.pattern[i4] * 5.1)
-        this.pattern[i4 + 3] = 0.75 + 0.5 * g
+        this.pattern[i4 + 3] = 0.82 + 0.36 * g
       }
     }
   }
@@ -77,19 +77,21 @@ export class BlueEffect extends BaseTechniqueEffect {
 
       if (seg === 0) {
         // Jagged shell: baked grain × per-particle thickness, breathing in.
-        const radius = 0.44 * R * pattern[i4 + 3] * (0.86 + 0.24 * seed) * pulse
+        const radius = 0.44 * R * pattern[i4 + 3] * (0.9 + 0.2 * seed) * pulse
         x = rx * radius
         y = ry * radius
         z = rz * radius
         const rim = 1 - Math.min(1, Math.abs(z) / Math.max(radius, 1e-6))
-        const bright = (0.2 + 0.22 * seed) * (0.4 + 1.1 * rim * rim)
+        const bright = (0.24 + 0.26 * seed) * (0.6 + 1.05 * rim * rim)
         r = 0.28 * bright
         g = 0.56 * bright
         b = 1.12 * bright
       } else {
-        // Core: small, white-hot blue-white centre.
-        const throb = 0.1 + 0.015 * Math.sin(t * 5 + seed * 20)
-        const radius = throb * R * (0.4 + pattern[i4 + 3] * 0.7)
+        // Core: small, white-hot blue-white centre (centre-concentrated
+        // falloff so the edge glows instead of ending in a hard disc).
+        const throb = 0.085 + 0.012 * Math.sin(t * 5 + seed * 20)
+        const w = pattern[i4 + 3]
+        const radius = throb * R * (0.25 + 0.75 * w * w)
         x = rx * radius
         y = ry * radius
         z = rz * radius

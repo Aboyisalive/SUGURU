@@ -24,10 +24,10 @@ export class BlueRedEffect extends BaseTechniqueEffect {
       const sub = m < 11 ? 0 : m < 17 ? 1 : 2 // 0 shell, 1 stream, 2 core
       this.segment[i] = i % 2 === 0 ? sub : sub + 3 // +3 = red side
       if (sub === 0) {
-        // Jagged radius baked from the direction (0.75..1.25), over pattern+3.
+        // Jagged radius baked from the direction (0.82..1.18), over pattern+3.
         const i4 = i * 4
         const g = 0.5 + 0.5 * Math.sin(this.pattern[i4] * 12.9 + this.pattern[i4 + 1] * 7.7) * Math.sin(this.pattern[i4 + 2] * 15.3 - this.pattern[i4] * 5.1)
-        this.pattern[i4 + 3] = 0.75 + 0.5 * g
+        this.pattern[i4 + 3] = 0.82 + 0.36 * g
       }
     }
   }
@@ -67,10 +67,10 @@ export class BlueRedEffect extends BaseTechniqueEffect {
           y = dy * radius
           z = dz * radius
           const heat = 1 - cycle
-          const bright = 0.25 + 0.55 * heat
-          r = 1.05 * bright
-          g = (0.14 + 0.42 * heat * heat) * bright * 2
-          b = 0.3 * heat * heat * heat * bright * 2
+          const bright = 0.22 + 0.5 * heat
+          r = 1.12 * bright
+          g = (0.06 + 0.22 * heat * heat * heat) * bright
+          b = 0.14 * heat * heat * heat * bright
         } else {
           // Blue inflow: spirals in and is swallowed.
           const cycle = (seed + t * 0.14) % 1
@@ -99,25 +99,27 @@ export class BlueRedEffect extends BaseTechniqueEffect {
         const wobble = isRed
           ? 1 + 0.1 * Math.sin(t * 2.3 + seed * 31)
           : 1 - 0.12 * (0.5 + 0.5 * Math.sin(t * 2.1 + seed * 9))
-        const radius = 0.27 * R * pattern[i4 + 3] * (0.86 + 0.24 * seed) * wobble
+        const radius = 0.27 * R * pattern[i4 + 3] * (0.9 + 0.2 * seed) * wobble
         x = cx + rx * radius
         y = ry * radius
         z = rz * radius
         const rim = 1 - Math.min(1, Math.abs(z) / Math.max(radius, 1e-6))
-        const bright = (isRed ? 0.24 + 0.26 * seed : 0.22 + 0.24 * seed) * (0.4 + 1.1 * rim * rim)
+        const bright = (isRed ? 0.28 + 0.3 * seed : 0.26 + 0.28 * seed) * (0.6 + 1.05 * rim * rim)
         if (isRed) {
           r = 1.08 * bright
-          g = (0.2 + 0.3 * rim) * bright
-          b = 0.16 * bright * rim
+          g = (0.13 + 0.17 * rim) * bright
+          b = 0.1 * bright * rim
         } else {
           r = 0.28 * bright
           g = 0.56 * bright
           b = 1.12 * bright
         }
       } else {
-        // White-hot core (pale blue-white on the left, white-orange right).
-        const throb = 0.06 + 0.012 * Math.sin(t * 5.5 + seed * 20)
-        const radius = throb * R * (0.4 + pattern[i4 + 3] * 0.7)
+        // White-hot core (pale blue-white left, white-orange right),
+        // centre-concentrated so the edge glows instead of ending hard.
+        const throb = 0.05 + 0.01 * Math.sin(t * 5.5 + seed * 20)
+        const w = pattern[i4 + 3]
+        const radius = throb * R * (0.25 + 0.75 * w * w)
         x = cx + rx * radius
         y = ry * radius
         z = rz * radius

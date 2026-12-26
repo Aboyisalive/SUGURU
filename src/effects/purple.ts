@@ -32,7 +32,7 @@ export class PurpleEffect extends BaseTechniqueEffect {
         // from a hash of the direction, stored over pattern+3.
         const i4 = i * 4
         const h = Math.sin(this.pattern[i4] * 23.7 + this.pattern[i4 + 1] * 17.3 + this.pattern[i4 + 2] * 13.1) * 43758.5453
-        this.pattern[i4 + 3] = 0.82 + 0.36 * (h - Math.floor(h))
+        this.pattern[i4 + 3] = 0.88 + 0.24 * (h - Math.floor(h))
       }
     }
   }
@@ -87,23 +87,25 @@ export class PurpleEffect extends BaseTechniqueEffect {
 
       if (seg === 0) {
         const shimmer = 1 + 0.02 * Math.sin(t * 3.1 + seed * 47)
-        const radius = R * pattern[i4 + 3] * (0.9 + 0.2 * seed) * shimmer
+        const radius = R * pattern[i4 + 3] * (0.94 + 0.12 * seed) * shimmer
         x = rx * radius + Math.cos(t * 2.2 + seed * 43) * 0.015 * ctx.halfHeight
         y = ry * radius + Math.sin(t * 2.6 + seed * 61) * 0.02 * ctx.halfHeight
         z = rz * radius
         // Limb (rim) where the surface turns edge-on: |z| ~ 0.
         const rim = 1 - Math.min(1, Math.abs(z) / Math.max(radius, 1e-6))
-        const bright = (0.15 + 0.12 * seed) * (0.45 + 1.15 * rim * rim) * fade * (0.35 + 0.65 * form)
+        const bright = (0.16 + 0.12 * seed) * (0.5 + 1.3 * rim * rim) * fade * (0.35 + 0.65 * form)
         r = (0.42 + 0.22 * rim) * bright
         g = (0.14 + 0.22 * rim) * bright
         b = (0.85 + 0.28 * rim) * bright
       } else {
-        // Core: tight, searing violet-white centre.
-        const radius = R * 0.17 * (0.25 + pattern[i4 + 3])
+        // Core: tight, searing violet-white centre, concentrated
+        // toward the middle so it glows instead of ending in a disc.
+        const w = pattern[i4 + 3]
+        const radius = R * 0.16 * (0.15 + 0.85 * w * w)
         x = rx * radius
         y = ry * radius
         z = rz * radius
-        const bright = 0.65 * fade * form * (0.8 + 0.2 * Math.sin(t * 5 + seed * 30))
+        const bright = 0.55 * fade * form * (0.8 + 0.2 * Math.sin(t * 5 + seed * 30))
         r = 0.85 * bright
         g = 0.62 * bright
         b = 1.15 * bright
