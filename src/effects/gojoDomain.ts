@@ -89,12 +89,13 @@ export class GojoDomainEffect extends BaseTechniqueEffect {
         g = 0.58 * bright
         b = 1.05 * bright
       } else if (seg === 2) {
-        // Thin stream of falling information at the centre.
+        // Thin stream of falling information at the centre — kept dim
+        // and slightly wider so additive overlap stays a faint thread.
         const cycle = (seed + t * 0.07) % 1
-        x = (pattern[i4] * 0.6 + (seed - 0.5) * 0.4) * halfWidth * 0.03
+        x = (pattern[i4] * 0.6 + (seed - 0.5) * 0.4) * halfWidth * 0.05
         y = (1.05 - 2.1 * cycle) * halfHeight
         z = pattern[i4 + 2] * 1.5
-        const bright = 0.3 + 0.22 * Math.sin(t * 2 + seed * 60)
+        const bright = 0.1 + 0.06 * Math.sin(t * 2 + seed * 60)
         r = 0.45 * bright
         g = 0.68 * bright
         b = 1.05 * bright

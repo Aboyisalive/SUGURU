@@ -179,10 +179,11 @@ export class IdleEffect extends BaseTechniqueEffect {
 
       const ds = Math.max((cameraZ - z) / cameraZ, 0.35)
       const twinkle = 0.5 + 0.5 * Math.sin(elapsed * (0.5 + seed * 0.8) + phase)
-      // Quiet field: a deterministic half of the particles render at
-      // half brightness, so the eye reads sparse drifting motes over
+      // Quiet field: deterministic brightness tiers (40% faint, 30%
+      // mid, 30% full) so the eye reads sparse drifting motes over
       // near-black rather than a dense starfield.
-      const dim = (seed * 7.31) % 1 < 0.5 ? 0.5 : 1
+      const dimHash = (seed * 7.31) % 1
+      const dim = dimHash < 0.4 ? 0.28 : dimHash < 0.7 ? 0.55 : 1
       const brightness =
         (0.2 + 0.26 * twinkle) * depthBrightness(z, cameraZ) * (seed > 0.93 ? 1.4 : 1) * dim
       const mix = pattern[i4 + 3]

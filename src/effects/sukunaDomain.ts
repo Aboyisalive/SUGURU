@@ -55,9 +55,9 @@ export class SukunaDomainEffect extends BaseTechniqueEffect {
           x = (i % 2 === 0 ? -1 : 1) * halfWidth * 0.5 + (seed - 0.5) * halfWidth * 0.045 + sway
           y = (u * 2 - 1) * halfHeight * 0.52
           z = (pattern[i4 + 2] - 0.5) * 2
-          r = 0.55 * flicker
-          g = 0.12 * flicker
-          b = 0.1 * flicker
+          r = 0.42 * flicker
+          g = 0.09 * flicker
+          b = 0.08 * flicker
           break
         case 2: { // Curved roof: deep crimson; ridge particles catch bone-red light.
           const xn = u * 2 - 1
@@ -65,10 +65,10 @@ export class SukunaDomainEffect extends BaseTechniqueEffect {
           y = halfHeight * (0.68 - xn * xn * 0.36) + (seed - 0.5) * halfHeight * 0.05
           z = (pattern[i4 + 2] - 0.5) * 2.5
           const ridge = seed > 0.82 ? 1 : 0 // ~18% of roof particles on the ridge line
-          const bright = (ridge ? 0.62 : 0.38 + 0.14 * seed) * flicker
-          r = (ridge ? 0.85 : 0.72) * bright
-          g = (ridge ? 0.52 : 0.16) * bright
-          b = (ridge ? 0.38 : 0.13) * bright
+          const bright = (ridge ? 0.5 : 0.3 + 0.1 * seed) * flicker
+          r = (ridge ? 0.78 : 0.68) * bright
+          g = (ridge ? 0.4 : 0.13) * bright
+          b = (ridge ? 0.3 : 0.11) * bright
           break
         }
         case 3: { // Inner gate arch (two posts + lintel) in front of a dim sanctum.
@@ -98,8 +98,8 @@ export class SukunaDomainEffect extends BaseTechniqueEffect {
             x += (seed - 0.5) * halfWidth * 0.03
             y += (pattern[i4 + 2] - 0.5) * halfHeight * 0.03
             z = (pattern[i4 + 1] - 0.5) * 1.2
-            const bright = (0.45 + 0.2 * seed) * flicker
-            r = 0.8 * bright
+            const bright = (0.38 + 0.16 * seed) * flicker
+            r = 0.72 * bright
             g = 0.18 * bright
             b = 0.14 * bright
           }
