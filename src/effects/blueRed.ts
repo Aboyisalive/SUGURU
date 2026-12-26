@@ -7,7 +7,7 @@ import { BaseTechniqueEffect, type EffectContext } from './types'
  */
 export class BlueRedEffect extends BaseTechniqueEffect {
   readonly id = 'blue-red' as const
-  readonly label = 'Blue + Red'
+  readonly label = 'Lapse: Blue + Reversal: Red'
 
   constructor(count: number) {
     super(count)

@@ -9,6 +9,7 @@ import {
   hysteresisFlag,
   indexMiddleCrossed,
 } from '../src/gestures.ts'
+import { TECHNIQUES } from '../src/techniques/registry.ts'
 
 /**
  * Synthetic-landmark tests for the gesture classifier. Hands are built
@@ -264,6 +265,18 @@ describe('matchers', () => {
     assert.equal(config('blue-red').holdMs, 300)
     assert.equal(config('blue').holdMs, 250)
     assert.equal(config('red').holdMs, 250)
+  })
+})
+
+describe('technique titles (full HUD names)', () => {
+  it('main HUD titles are the full technique names', () => {
+    assert.equal(TECHNIQUES.idle.label, 'Cursed Energy')
+    assert.equal(TECHNIQUES.blue.label, 'Cursed Technique Lapse: Blue')
+    assert.equal(TECHNIQUES.red.label, 'Reverse Cursed Technique: Red')
+    assert.equal(TECHNIQUES.purple.label, 'Secret Technique: Hollow Purple')
+    assert.equal(TECHNIQUES['gojo-domain'].label, 'Domain Expansion: Infinite Void')
+    assert.equal(TECHNIQUES['sukuna-domain'].label, 'Domain Expansion: Malevolent Shrine')
+    assert.match(TECHNIQUES.getsuga.label, /^Getsuga Tensh/)
   })
 })
 

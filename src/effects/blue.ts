@@ -7,7 +7,7 @@ import { BaseTechniqueEffect, type EffectContext } from './types'
  */
 export class BlueEffect extends BaseTechniqueEffect {
   readonly id = 'blue' as const
-  readonly label = 'Cursed Technique: Blue'
+  readonly label = 'Cursed Technique Lapse: Blue'
 
   constructor(count: number) {
     super(count)

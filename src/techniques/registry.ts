@@ -8,10 +8,10 @@ import type { TechniqueDefinition, TechniqueId } from './types'
  * config entry in src/gestures.ts.
  */
 export const TECHNIQUES: Record<TechniqueId, TechniqueDefinition> = {
-  idle: { id: 'idle', label: 'Idle — Starfield', character: '—' },
-  blue: { id: 'blue', label: 'Cursed Technique: Blue', character: 'Gojo' },
-  red: { id: 'red', label: 'Cursed Technique: Red', character: 'Gojo' },
-  'blue-red': { id: 'blue-red', label: 'Blue + Red', character: 'Gojo' },
+  idle: { id: 'idle', label: 'Cursed Energy', character: '—' },
+  blue: { id: 'blue', label: 'Cursed Technique Lapse: Blue', character: 'Gojo' },
+  red: { id: 'red', label: 'Reverse Cursed Technique: Red', character: 'Gojo' },
+  'blue-red': { id: 'blue-red', label: 'Lapse: Blue + Reversal: Red', character: 'Gojo' },
   purple: { id: 'purple', label: 'Secret Technique: Hollow Purple', character: 'Gojo', durationSeconds: 3 },
   'gojo-domain': { id: 'gojo-domain', label: 'Domain Expansion: Infinite Void', character: 'Gojo' },
   'sukuna-domain': { id: 'sukuna-domain', label: 'Domain Expansion: Malevolent Shrine', character: 'Sukuna' },

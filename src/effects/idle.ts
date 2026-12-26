@@ -7,7 +7,7 @@ import { BaseTechniqueEffect, type EffectContext } from './types'
  */
 export class IdleEffect extends BaseTechniqueEffect {
   readonly id = 'idle' as const
-  readonly label = 'Idle — Starfield'
+  readonly label = 'Cursed Energy'
 
   constructor(count: number) {
     super(count)
