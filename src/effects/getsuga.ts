@@ -13,7 +13,12 @@ export class GetsugaEffect extends BaseTechniqueEffect {
 
   /** Scratch cumulative path lengths (rebuilt when the path changes). */
   private cumulative = new Float32Array(128)
-  private pathKey = ''
+  /** Numeric fingerprint of the last built path — no per-frame allocation. */
+  private pathLen = -1
+  private pathFirstX = 0
+  private pathFirstY = 0
+  private pathLastX = 0
+  private pathLastY = 0
   private pathLength = 0
 
   constructor(count: number) {
@@ -25,7 +30,7 @@ export class GetsugaEffect extends BaseTechniqueEffect {
       this.randomDirection(i)
       this.segment[i] = i % 20 < 11 ? 0 : 1 // 0 = slash blade, 1 = ambient stars
     }
-    this.pathKey = ''
+    this.pathLen = -1
   }
 
   update(_dt: number, elapsed: number, ctx: EffectContext): void {
@@ -34,17 +39,29 @@ export class GetsugaEffect extends BaseTechniqueEffect {
     const path = slashPath && slashPath.length >= 2 ? slashPath : null
 
     if (path) {
-      const key = `${path.length}:${path[0].x.toFixed(3)}:${path[path.length - 1].y.toFixed(3)}:${slashAge.toFixed(2)}`
-      // Rebuild lengths when a new slash arrives (age resets → new key).
-      if (key !== this.pathKey || slashAge < 0.05) {
-        this.pathKey = key
+      const last = path[path.length - 1]
+      // Rebuild lengths only when the path identity changes (numeric
+      // fingerprint — the render loop allocates nothing per frame).
+      if (
+        path.length !== this.pathLen ||
+        path[0].x !== this.pathFirstX ||
+        path[0].y !== this.pathFirstY ||
+        last.x !== this.pathLastX ||
+        last.y !== this.pathLastY
+      ) {
+        this.pathLen = path.length
+        this.pathFirstX = path[0].x
+        this.pathFirstY = path[0].y
+        this.pathLastX = last.x
+        this.pathLastY = last.y
+        const n = Math.min(path.length, this.cumulative.length)
         this.cumulative[0] = 0
-        for (let s = 1; s < path.length; s++) {
+        for (let s = 1; s < n; s++) {
           this.cumulative[s] =
             this.cumulative[s - 1] +
             Math.hypot(path[s].x - path[s - 1].x, path[s].y - path[s - 1].y)
         }
-        this.pathLength = this.cumulative[path.length - 1]
+        this.pathLength = this.cumulative[n - 1]
       }
     }
 
@@ -93,15 +110,16 @@ export class GetsugaEffect extends BaseTechniqueEffect {
       const y = py + perpY * spread
       const z = pattern[i * 4 + 2] * 2
       const core = 1 - Math.min(1, Math.abs(pattern[i * 4 + 3] - 0.5) * 2)
-      const bright = fade * (0.35 + 0.85 * core) * (seeds[i] <= reveal ? 1 : 0.25)
+      const bright = fade * (0.35 + 0.95 * core) * (seeds[i] <= reveal ? 1 : 0.25)
+      // White-hot centre line cooling to blue at the crescent edges.
       pool.setTarget(
         i,
         x,
         y,
         z,
-        (0.25 + 0.55 * core) * bright,
-        (0.7 + 0.4 * core) * bright,
-        1.25 * bright,
+        (0.3 + 0.65 * core) * bright,
+        (0.75 + 0.4 * core) * bright,
+        1.3 * bright,
       )
     }
     void elapsed
