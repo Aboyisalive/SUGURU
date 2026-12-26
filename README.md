@@ -30,21 +30,33 @@ design and its own implementation throughout.
 ## Layout & techniques
 
 The main screen is a full black canvas with a shared particle starfield at
-idle. A recognized hand sign morphs that same particle pool into a
-technique; releasing the sign returns it to the starfield. The webcam sits
+idle — three depth layers of drifting, twinkling stars over a faint nebula,
+with a gentle camera sway that follows your hand (or the pointer) — and a
+periodic shooting star. That ambience fades down while a technique is
+active, and freezes under `prefers-reduced-motion`. A recognized hand sign
+morphs the particle pool into a technique; releasing the sign returns it
+to the starfield. The webcam sits
 in a small PiP in the bottom-right corner with only the hand skeleton drawn
 over it (toggle with **Hide camera**, bottom-left).
 
-| Hand sign | Technique |
+| Hand sign | Technique (full HUD title) |
 | --- | --- |
-| Right hand, one finger up | Gojo **Blue** — orb pulling particles inward |
-| Left hand, one finger up | Gojo **Red** — burst pushing particles outward |
-| Hands clasped (right fist on open left hand, wrists together) | **Blue + Red** side by side (unmerged) |
-| Thumb touching middle fingertip, then flick apart | **Hollow Purple** — fires on the flick release, not the pose |
-| Interlaced hands, fingers up | Gojo **Domain Expansion** — full-canvas void |
-| Palms pressed together, fingertips up | Sukuna **Domain Expansion** — shrine silhouette |
+| Right hand, one finger up | Gojo **Cursed Technique Lapse: Blue** — orb pulling particles inward |
+| Left hand, one finger up | Gojo **Reverse Cursed Technique: Red** — burst pushing particles outward |
+| Hands clasped (right fist on open left hand, wrists together) | Gojo **Lapse: Blue + Reversal: Red** — side by side (unmerged) |
+| Thumb touching middle fingertip, then flick apart | Gojo **Secret Technique: Hollow Purple** — fires on the flick release, not the pose |
+| One hand, index + middle crossed, ring + pinky curled | Gojo **Domain Expansion: Infinite Void** — full-canvas void |
+| Interlaced hands, fingers up | Gojo **Domain Expansion: Infinite Void** (alternative trigger) — full-canvas void |
+| Palms pressed together, fingertips up | Sukuna **Domain Expansion: Malevolent Shrine** — shrine silhouette |
 | One hand, two fingers horizontal, then swing | Ichigo **Getsuga Tenshō** — slash along the hand's path |
+| No hand / at rest | **Cursed Energy** — layered idle starfield |
 | Naruto (Rasengan / Rasen Shuriken) | **Stubs** — effects exist, gestures disabled in config |
+
+Per-technique glow (the pool material's size/opacity/colour multiplier,
+damped smoothly on every switch — there is no post-processing bloom pass):
+Hollow Purple is the hottest (4), Blue/Red and the domains sit at 2–2.5,
+Getsuga at 2, and idle is neutral at 1. See `glowStrength` in
+[`src/techniques/registry.ts`](src/techniques/registry.ts).
 
 Gesture detection is config-driven (`GESTURE_CONFIG` in
 [`src/gestures.ts`](src/gestures.ts)): each gesture is an entry with a
@@ -124,7 +136,10 @@ src/
   effects/
     pool.ts           THE shared 14k particle pool (idle starfield lives here)
     types.ts          ParticleEffect interface: init / update(dt) / dispose
-    idle.ts           starfield idle behaviour
+    glow.ts           per-technique glow strength → material params + damping
+    idle.ts           layered starfield idle behaviour
+    idleLayers.ts     pure idle math: depth layers, wrapping, shooting stars
+    ambientBackdrop.ts faint nebula + shooting-star layer behind the pool
     blue.ts red.ts blueRed.ts purple.ts
     gojoDomain.ts sukunaDomain.ts getsuga.ts naruto.ts (stubs)
     index.ts          builds all techniques over the one pool
@@ -145,6 +160,11 @@ Camera/tracking quality can't be verified headlessly — please check:
   `SWAP_HANDEDNESS_LABELS` in `src/gestures.ts`
 - Clasped-hands tracking for Blue+Red, and the Purple thumb–middle flick
   (fires on release speed — tune `SPECIAL_GESTURE_CONFIG` if too eager/lazy)
-- Sukuna shrine pose vs Gojo interlaced-hands domain disambiguation
+- Sukuna shrine pose vs Gojo domain: crossed index+middle on one hand
+  (primary; check the debug panel's `crossed:` flag), interlaced hands as
+  the alternative — and that uncrossed parallel fingers don't trigger it
+- Idle ambience: layered drift, nebula, occasional shooting star, camera
+  sway following your hand — and that it all dims under a technique and
+  freezes with `prefers-reduced-motion` enabled
 - Getsuga swing: two fingers sideways, held, then swung
 - Frame rate (shown bottom-left) on your machine
