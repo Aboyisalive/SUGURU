@@ -67,10 +67,10 @@ export class BlueRedEffect extends BaseTechniqueEffect {
           y = dy * radius
           z = dz * radius
           const heat = 1 - cycle
-          const bright = 0.22 + 0.5 * heat
+          const bright = 0.2 + 0.42 * heat
           r = 1.12 * bright
-          g = (0.06 + 0.22 * heat * heat * heat) * bright
-          b = 0.14 * heat * heat * heat * bright
+          g = (0.03 + 0.12 * heat * heat * heat) * bright
+          b = 0.08 * heat * heat * heat * bright
         } else {
           // Blue inflow: spirals in and is swallowed.
           const cycle = (seed + t * 0.14) % 1
@@ -104,11 +104,11 @@ export class BlueRedEffect extends BaseTechniqueEffect {
         y = ry * radius
         z = rz * radius
         const rim = 1 - Math.min(1, Math.abs(z) / Math.max(radius, 1e-6))
-        const bright = (isRed ? 0.28 + 0.3 * seed : 0.26 + 0.28 * seed) * (0.6 + 1.05 * rim * rim)
+        const bright = (isRed ? 0.26 + 0.28 * seed : 0.29 + 0.31 * seed) * (0.85 + 0.55 * rim * rim)
         if (isRed) {
           r = 1.08 * bright
-          g = (0.13 + 0.17 * rim) * bright
-          b = 0.1 * bright * rim
+          g = (0.07 + 0.09 * rim) * bright
+          b = 0.06 * bright * rim
         } else {
           r = 0.28 * bright
           g = 0.56 * bright

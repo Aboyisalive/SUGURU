@@ -60,10 +60,10 @@ export class RedEffect extends BaseTechniqueEffect {
         y = dy * radius
         z = dz * radius
         const heat = 1 - cycle
-        const bright = 0.22 + 0.5 * heat
+        const bright = 0.2 + 0.42 * heat
         r = 1.12 * bright
-        g = (0.06 + 0.22 * heat * heat * heat) * bright
-        b = 0.14 * heat * heat * heat * bright
+        g = (0.03 + 0.12 * heat * heat * heat) * bright
+        b = 0.08 * heat * heat * heat * bright
         pool.setTarget(i, x, y, z, r, g, b)
         continue
       }
@@ -81,10 +81,10 @@ export class RedEffect extends BaseTechniqueEffect {
         y = ry * radius
         z = rz * radius
         const rim = 1 - Math.min(1, Math.abs(z) / Math.max(radius, 1e-6))
-        const bright = (0.26 + 0.28 * seed) * (0.6 + 1.05 * rim * rim)
+        const bright = (0.24 + 0.26 * seed) * (0.85 + 0.55 * rim * rim)
         r = 1.08 * bright
-        g = (0.13 + 0.17 * rim) * bright
-        b = 0.1 * bright * rim
+        g = (0.07 + 0.09 * rim) * bright
+        b = 0.06 * bright * rim
       } else {
         // Core: tight, throbbing, white-hot, centre-concentrated.
         const throb = 0.085 + 0.015 * Math.sin(t * 6 + seed * 20)

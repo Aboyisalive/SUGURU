@@ -82,7 +82,7 @@ export class BlueEffect extends BaseTechniqueEffect {
         y = ry * radius
         z = rz * radius
         const rim = 1 - Math.min(1, Math.abs(z) / Math.max(radius, 1e-6))
-        const bright = (0.24 + 0.26 * seed) * (0.6 + 1.05 * rim * rim)
+        const bright = (0.27 + 0.29 * seed) * (0.85 + 0.55 * rim * rim)
         r = 0.28 * bright
         g = 0.56 * bright
         b = 1.12 * bright

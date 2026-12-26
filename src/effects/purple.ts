@@ -93,7 +93,7 @@ export class PurpleEffect extends BaseTechniqueEffect {
         z = rz * radius
         // Limb (rim) where the surface turns edge-on: |z| ~ 0.
         const rim = 1 - Math.min(1, Math.abs(z) / Math.max(radius, 1e-6))
-        const bright = (0.16 + 0.12 * seed) * (0.5 + 1.3 * rim * rim) * fade * (0.35 + 0.65 * form)
+        const bright = (0.16 + 0.12 * seed) * (0.65 + 1.0 * rim * rim) * fade * (0.35 + 0.65 * form)
         r = (0.42 + 0.22 * rim) * bright
         g = (0.14 + 0.22 * rim) * bright
         b = (0.85 + 0.28 * rim) * bright
