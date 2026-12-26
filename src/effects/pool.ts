@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { BASE_PARTICLE_SIZE, glowMaterialState, type GlowMaterialState } from './glow'
+import { dampFactor, morphWeight, TRANSITION_SECONDS } from './transition'
 
 /** Soft round sprite so points look like glowing motes, not squares. */
 let sharedSprite: THREE.Texture | null = null
@@ -49,6 +50,12 @@ export class ParticlePool {
   /** Reused scratch for glow mapping — setGlowStrength allocates nothing. */
   private readonly glowScratch: GlowMaterialState = { size: 0, opacity: 0, colorScale: 0 }
 
+  /** Snapshot of live buffers at a technique switch (morph start). */
+  private readonly fromPositions: Float32Array
+  private readonly fromColors: Float32Array
+  private transitionAge = TRANSITION_SECONDS
+  private transitionDuration = 0
+
   constructor(count = 14000) {
     this.count = count
     this.positions = new Float32Array(count * 3)
@@ -57,6 +64,8 @@ export class ParticlePool {
     this.targetColors = new Float32Array(count * 3)
     this.seeds = new Float32Array(count)
     this.starHome = new Float32Array(count * 3)
+    this.fromPositions = new Float32Array(count * 3)
+    this.fromColors = new Float32Array(count * 3)
 
     for (let i = 0; i < count; i++) {
       this.seeds[i] = Math.random()
@@ -114,12 +123,61 @@ export class ParticlePool {
   }
 
   /**
-   * Eases live buffers toward targets. `rate` is the morph responsiveness
-   * (higher = snappier convergence, lower = dreamier drift).
+   * Starts a timed morph: snapshot the live buffers so the next update()
+   * calls can blend from exactly what is on screen to the new technique's
+   * (moving) targets over `durationSeconds`, per particle (staggered,
+   * eased — see transition.ts). Called on every technique switch, so a
+   * switch mid-morph simply re-snapshots the current frame. Duration 0
+   * disables the morph (damping still applies) — the reduced-motion path.
+   * Copies preallocated buffers only; nothing is allocated.
+   */
+  beginTransition(durationSeconds: number = TRANSITION_SECONDS): void {
+    this.fromPositions.set(this.positions)
+    this.fromColors.set(this.colors)
+    this.transitionAge = 0
+    this.transitionDuration = durationSeconds > 0 ? durationSeconds : 0
+  }
+
+  /**
+   * Eases live buffers toward targets. During a morph window (see
+   * beginTransition) each particle is placed at its eased blend between
+   * the snapshot and the current target; afterwards the live buffers damp
+   * exponentially toward targets at `rate` (higher = snappier, lower =
+   * dreamier drift). Zero allocation either way.
    */
   update(dt: number, rate = 4): void {
-    const k = 1 - Math.exp(-dt * rate)
-    const { positions, targetPositions, colors, targetColors } = this
+    const { positions, targetPositions, colors, targetColors, fromPositions, fromColors, seeds } = this
+
+    if (this.transitionDuration > 0 && this.transitionAge < this.transitionDuration) {
+      if (dt > 0) this.transitionAge += dt
+      const age = this.transitionAge
+      const duration = this.transitionDuration
+      for (let i = 0; i < this.count; i++) {
+        const w = morphWeight(age, seeds[i], duration)
+        if (w <= 0) continue // still at the snapshot (== live at switch time)
+        const i3 = i * 3
+        if (w >= 1) {
+          positions[i3] = targetPositions[i3]
+          positions[i3 + 1] = targetPositions[i3 + 1]
+          positions[i3 + 2] = targetPositions[i3 + 2]
+          colors[i3] = targetColors[i3]
+          colors[i3 + 1] = targetColors[i3 + 1]
+          colors[i3 + 2] = targetColors[i3 + 2]
+        } else {
+          positions[i3] = fromPositions[i3] + (targetPositions[i3] - fromPositions[i3]) * w
+          positions[i3 + 1] = fromPositions[i3 + 1] + (targetPositions[i3 + 1] - fromPositions[i3 + 1]) * w
+          positions[i3 + 2] = fromPositions[i3 + 2] + (targetPositions[i3 + 2] - fromPositions[i3 + 2]) * w
+          colors[i3] = fromColors[i3] + (targetColors[i3] - fromColors[i3]) * w
+          colors[i3 + 1] = fromColors[i3 + 1] + (targetColors[i3 + 1] - fromColors[i3 + 1]) * w
+          colors[i3 + 2] = fromColors[i3 + 2] + (targetColors[i3 + 2] - fromColors[i3 + 2]) * w
+        }
+      }
+      this.geometry.attributes.position!.needsUpdate = true
+      this.geometry.attributes.color!.needsUpdate = true
+      return
+    }
+
+    const k = dampFactor(dt, rate)
     const n = this.count * 3
     for (let i = 0; i < n; i++) {
       positions[i] += (targetPositions[i] - positions[i]) * k

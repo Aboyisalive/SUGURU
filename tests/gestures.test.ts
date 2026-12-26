@@ -12,6 +12,14 @@ import {
 import { TECHNIQUES } from '../src/techniques/registry.ts'
 import { BASE_PARTICLE_SIZE, clampGlowStrength, dampGlowStrength, glowMaterialState } from '../src/effects/glow.ts'
 import {
+  TRANSITION_SECONDS,
+  TRANSITION_STAGGER,
+  clamp01,
+  dampFactor,
+  easeInOutCubic,
+  morphWeight,
+} from '../src/effects/transition.ts'
+import {
   SHOOTING_ACTIVE_SECONDS,
   SHOOTING_PERIOD_SECONDS,
   IDLE_LAYERS,
@@ -329,6 +337,61 @@ describe('per-technique glow', () => {
     // One frame at 60fps moves only a fraction of the gap (no pop).
     const oneFrame = dampGlowStrength(1, 4, 1 / 60)
     assert.ok(oneFrame > 1 && oneFrame < 1.3, `one frame moved to ${oneFrame}`)
+  })
+})
+
+describe('technique-switch morph transition', () => {
+  it('transition window is 600-900ms with a bounded per-particle stagger', () => {
+    assert.ok(TRANSITION_SECONDS >= 0.6 && TRANSITION_SECONDS <= 0.9, TRANSITION_SECONDS)
+    assert.ok(TRANSITION_STAGGER > 0 && TRANSITION_STAGGER < 0.5)
+  })
+
+  it('easeInOutCubic: endpoints, midpoint, monotonic, symmetric, clamped', () => {
+    assert.equal(easeInOutCubic(0), 0)
+    assert.equal(easeInOutCubic(1), 1)
+    assert.equal(easeInOutCubic(0.5), 0.5)
+    assert.equal(easeInOutCubic(-2), 0)
+    assert.equal(easeInOutCubic(7), 1)
+    assert.equal(clamp01(Number.NaN), 0)
+    let prev = -Infinity
+    for (let t = 0; t <= 1.0001; t += 0.05) {
+      const v = easeInOutCubic(t)
+      assert.ok(v >= prev && v >= 0 && v <= 1, `t=${t} v=${v}`)
+      assert.ok(Math.abs(v + easeInOutCubic(1 - t) - 1) < 1e-9, `symmetry at ${t}`)
+      prev = v
+    }
+  })
+
+  it('morphWeight: 0 at switch, 1 by duration for every seed, higher seeds lag', () => {
+    for (const seed of [0, 0.25, 0.5, 0.999, 1]) {
+      assert.equal(morphWeight(0, seed), 0)
+      assert.equal(morphWeight(TRANSITION_SECONDS, seed), 1)
+      assert.equal(morphWeight(TRANSITION_SECONDS * 3, seed), 1)
+    }
+    // Mid-window: a late (high-seed) particle trails an early one.
+    assert.ok(morphWeight(0.3, 0) > morphWeight(0.3, 1))
+    // Monotonic in age, and never jumps a whole step in one 60fps frame.
+    let prev = 0
+    for (let age = 0; age <= TRANSITION_SECONDS; age += 1 / 60) {
+      const w = morphWeight(age, 0.42)
+      assert.ok(w >= prev && w <= 1, `age ${age} weight ${w}`)
+      assert.ok(w - prev < 0.2, `one frame moved weight by ${w - prev}`)
+      prev = w
+    }
+    assert.equal(prev, 1)
+    // Zero/degenerate duration = settled (reduced-motion path); NaN seed is safe.
+    assert.equal(morphWeight(0, 0.5, 0), 1)
+    const nanSeed = morphWeight(0.3, Number.NaN)
+    assert.ok(Number.isFinite(nanSeed) && nanSeed >= 0 && nanSeed <= 1)
+  })
+
+  it('dampFactor: no dt/rate means no movement; otherwise a partial step', () => {
+    assert.equal(dampFactor(0, 4), 0)
+    assert.equal(dampFactor(-1, 4), 0)
+    assert.equal(dampFactor(1 / 60, 0), 0)
+    const k = dampFactor(1 / 60, 4.5)
+    assert.ok(k > 0 && k < 0.15, `one 60fps frame factor ${k}`)
+    assert.ok(Math.abs(dampFactor(10, 4.5) - 1) < 1e-9)
   })
 })
 

@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { createTechniques, ParticlePool, type EffectContext, type ParticleEffect } from './effects'
 import { dampGlowStrength } from './effects/glow'
+import { TRANSITION_SECONDS } from './effects/transition'
 import { AmbientBackdrop } from './effects/ambientBackdrop'
 import { TECHNIQUES } from './techniques/registry'
 import type { TechniqueId } from './techniques/types'
@@ -120,6 +121,13 @@ export class Scene {
       this.activeAge = 0
       next.init(this.pool)
       if (id !== 'getsuga') this.slashPath = null
+      // Timed morph from whatever is on screen now to the new technique's
+      // targets (~750ms eased, staggered per particle). Reduced motion
+      // gets a short 150ms fade instead of the full sweep.
+      this.pool.beginTransition(this.reducedMotion ? 0.15 : TRANSITION_SECONDS)
+    } else if (slashPath) {
+      // Re-triggered Getsuga: morph smoothly onto the new crescent too.
+      this.pool.beginTransition(this.reducedMotion ? 0.15 : TRANSITION_SECONDS)
     }
   }
 
