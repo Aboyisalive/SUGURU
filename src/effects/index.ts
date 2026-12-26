@@ -1,6 +1,7 @@
 import { BankaiEffect } from './bankai'
 import { BlueEffect } from './blue'
-import { FistEffect } from './fist'
+import { BlueRedEffect } from './blueRed'
+import { ConvergeEffect } from './converge'
 import { GetsugaEffect } from './getsuga'
 import { GojoDomainEffect } from './gojoDomain'
 import { IdleEffect } from './idle'
@@ -26,7 +27,8 @@ export function createTechniques(pool: ParticlePool): Map<TechniqueId, ParticleE
     new IdleEffect(pool.count),
     new BlueEffect(pool.count),
     new RedEffect(pool.count),
-    new FistEffect(pool.count),
+    new BlueRedEffect(pool.count),
+    new ConvergeEffect(pool.count),
     new PurpleEffect(pool.count),
     new GojoDomainEffect(pool.count),
     new SukunaDomainEffect(pool.count),

@@ -36,7 +36,8 @@ accumulation. Every particle owns a velocity and drifts through a
 slow curl-like flow field (plus its own small bias), spread through depth
 with wrapping at the edges — calm, continuous swirling you can see within
 a couple of seconds. Gathering to a central point happens only while a
-closed fist / Blue+Red clasp is held. Behind it, very faint, sit a nebula haze, an
+closed fist or a thumb–index pinch is held (Convergence); the Blue+Red
+clasp instead shows two spheres side by side. Behind it, very faint, sit a nebula haze, an
 occasional subtle shooting star, and a gentle camera sway that follows
 your hand (or the pointer). When a technique activates the moving
 particles flow straight into the effect shape (the pool eases between
@@ -50,7 +51,8 @@ over it (toggle with **Hide camera**, bottom-left).
 | --- | --- |
 | Right hand, one finger up | Gojo **Cursed Technique Lapse: Blue** — orb pulling particles inward |
 | Left hand, one finger up | Gojo **Reverse Cursed Technique: Red** — burst pushing particles outward |
-| Closed fist (one hand, or fist clasped over the open hand) | Gojo **Lapse: Blue + Reversal: Red** — the whole field converges to one dense bright point at centre (Blue + Red inflow merging white-hot); release disperses back to the starfield |
+| Fist clasped on the open hand (two hands together) | Gojo **Lapse: Blue + Reversal: Red** — two dense spheres side by side, Blue left / Red right, white-hot cores |
+| Closed fist (one hand) or pinch (thumb tip to index tip) | **Cursed Energy: Convergence** — the whole field gathers to one singular tiny white point at centre, nothing orbiting outside it; release disperses back to the starfield |
 | Thumb touching middle fingertip, then flick apart | Gojo **Secret Technique: Hollow Purple** — fires on the flick release, not the pose |
 | One hand, index + middle crossed, ring + pinky curled | Gojo **Domain Expansion: Infinite Void** — full-canvas void |
 | Interlaced hands, fingers up | Gojo **Domain Expansion: Infinite Void** (alternative trigger) — full-canvas void |
@@ -64,6 +66,13 @@ damped smoothly on every switch — there is no post-processing bloom pass):
 Hollow Purple is the hottest (4), Blue/Red and the domains sit at 2–2.5,
 Getsuga at 2, and idle is neutral at 1. See `glowStrength` in
 [`src/techniques/registry.ts`](src/techniques/registry.ts).
+
+A "pinch" here means the thumb tip is close to the **index** tip
+(distance / palm length ≲ 0.38) while the thumb is **not** close to the
+middle tip (ratio ≳ 0.55) — so the Hollow Purple thumb–middle arm pose
+never reads as a pinch. Convergence is held for ~250ms like Blue/Red;
+the clasp (Blue+Red) has priority and a clasp never reads as
+Convergence.
 
 Gesture detection is config-driven (`GESTURE_CONFIG` in
 [`src/gestures.ts`](src/gestures.ts)): each gesture is an entry with a
@@ -147,7 +156,7 @@ src/
     idle.ts           free-flowing idle particles (own velocities + flow field)
     idleLayers.ts     pure idle math: depth layers, wrapping, shooting stars
     ambientBackdrop.ts faint nebula + shooting-star layer behind the pool
-    blue.ts red.ts blueRed.ts purple.ts
+    blue.ts red.ts blueRed.ts converge.ts convergeMath.ts purple.ts
     gojoDomain.ts sukunaDomain.ts getsuga.ts naruto.ts (stubs)
     index.ts          builds all techniques over the one pool
 ```
@@ -165,8 +174,12 @@ Camera/tracking quality can't be verified headlessly — please check:
 - Denied permission shows the error panel (and the retry button works)
 - Blue (right ☝) vs Red (left ☝) — if they come out swapped, flip
   `SWAP_HANDEDNESS_LABELS` in `src/gestures.ts`
-- Clasped-hands tracking for Blue+Red, and the Purple thumb–middle flick
-  (fires on release speed — tune `SPECIAL_GESTURE_CONFIG` if too eager/lazy)
+- Blue+Red clasp (fist clasped on the open hand, two hands close
+  together) vs Convergence (single closed fist, or a thumb–index pinch
+  with the thumb well away from the middle tip) — the debug panel's
+  `tm:`/`ti:` per-hand ratios show why a sign did or did not read
+- The Purple thumb–middle flick (fires on release speed — tune
+  `SPECIAL_GESTURE_CONFIG` if too eager/lazy)
 - Sukuna shrine pose vs Gojo domain: crossed index+middle on one hand
   (primary; check the debug panel's `crossed:` flag), interlaced hands as
   the alternative — and that uncrossed parallel fingers don't trigger it

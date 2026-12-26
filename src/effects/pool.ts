@@ -6,8 +6,9 @@ import { clamp01, dampFactor, morphWeight, TRANSITION_SECONDS } from './transiti
  * Soft round sprite so points look like glowing motes, not squares.
  * Still used directly by the ambient backdrop (nebula/shooting star);
  * the pool blends this gradient with a procedural hard disc in its
- * shader (see ParticlePool), so technique forms keep the soft sprite
- * while idle sharpens it into a star point.
+ * shader (see ParticlePool), so the soft-sprite techniques (domains,
+ * Getsuga, stubs) keep the gradient while idle and the sharp-point
+ * techniques (Blue/Red/Purple/Blue+Red/Converge) sharpen it into stars.
  */
 let sharedSprite: THREE.Texture | null = null
 export function spriteTexture(): THREE.Texture {
@@ -122,8 +123,9 @@ export class ParticlePool {
     // Star-sharp ↔ soft-glow sprite blend + per-particle size + point cap,
     // injected into the built-in Points shader so the pool keeps Three's
     // size-attenuation scale handling. uHardEdge=0 reproduces the original
-    // soft gradient exactly (techniques); =1 is a hard-edged disc (idle
-    // stars). The scene damps both size and hardness per technique.
+    // soft gradient exactly (domains/Getsuga/stubs); =1 is a hard-edged
+    // disc (idle stars and the sharp Blue/Red/Purple/Blue+Red/Converge
+    // states). The scene damps both size and hardness per technique.
     this.material.onBeforeCompile = (shader) => {
       Object.assign(shader.uniforms, this.pointUniforms)
       shader.vertexShader = shader.vertexShader
@@ -169,8 +171,9 @@ export class ParticlePool {
    * Drives the material's opacity/colour multiplier from a glow strength
    * (the bloom-equivalent; see glow.ts). Point size/hardness are driven
    * separately by setPointStyle (per-technique registry values, damped
-   * in the scene), so idle can be tiny sharp stars while forms stay
-   * large soft sprites. The scene damps the strength value itself, so
+   * in the scene), so idle and the sharp-point techniques can be tiny
+   * sharp stars while the domains/Getsuga/stubs stay large soft sprites.
+   * The scene damps the strength value itself, so
    * this just applies the current frame's value — no allocation, no
    * popping.
    */

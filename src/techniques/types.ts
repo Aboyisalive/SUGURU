@@ -8,6 +8,7 @@ export type TechniqueId =
   | 'blue'
   | 'red'
   | 'blue-red'
+  | 'converge'
   | 'purple'
   | 'gojo-domain'
   | 'sukuna-domain'
@@ -36,14 +37,16 @@ export interface TechniqueDefinition {
   glowStrength: number
   /**
    * Shared-pool point size (world units) for this state, damped toward
-   * in the scene so switches never pop. Idle is a tiny star size
-   * (IDLE_STAR_SIZE); forms are ~BASE_PARTICLE_SIZE * sqrt(glowStrength)
-   * so they stay dense and smooth.
+   * in the scene so switches never pop. Idle, Blue, Red, Blue+Red,
+   * Purple, and Converge are tiny sharp star points (see registry);
+   * the domains/Getsuga/stubs keep the larger soft sprite size
+   * (~BASE_PARTICLE_SIZE * sqrt(glowStrength)).
    */
   pointSize: number
   /**
-   * Sprite hardness 0..1: 0 = soft radial-gradient glow sprite (forms),
-   * 1 = hard-edged sharp star disc (idle). Damped like pointSize.
+   * Sprite hardness 0..1: 0 = soft radial-gradient glow sprite (the
+   * domains/Getsuga/stubs), 1 = hard-edged sharp star disc (idle and
+   * the Blue/Red/Purple/Blue+Red/Converge states). Damped like pointSize.
    */
   hardEdge: number
 }

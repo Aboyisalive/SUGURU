@@ -16,19 +16,19 @@
 export const BASE_PARTICLE_SIZE = 0.16
 
 /**
- * Idle star point size (world units): much smaller than any technique
- * form — idle renders as tiny sharp stars, not soft motes. The scene
- * damps the pool's point size toward each technique's registry
- * `pointSize` (idle: this value; forms: BASE_PARTICLE_SIZE *
- * sqrt(glowStrength)), so the shared pool reads star-like at rest and
- * dense/smooth under a technique, with no size pop on switches.
+ * Idle star point size (world units): much smaller than the soft
+ * technique forms — idle renders as tiny sharp stars, not soft motes.
+ * The scene damps the pool's point size toward each technique's
+ * registry `pointSize` (idle: this value; Blue/Red/Purple/Blue+Red/
+ * Converge: tiny sharp sizes; domains/Getsuga/stubs: ~BASE_PARTICLE_SIZE
+ * * sqrt(glowStrength)), with no size pop on switches.
  */
 export const IDLE_STAR_SIZE = 0.075
 
 /**
  * Hard cap on one point's on-screen size, in CSS pixels (the pool
  * scales it by pixel ratio). Guards near-camera particles and the
- * converged fist core from blowing into screen-filling discs.
+ * converged point from blowing into screen-filling discs.
  */
 export const MAX_POINT_SIZE_PX = 56
 
@@ -52,10 +52,11 @@ export function clampGlowStrength(strength: number): number {
  * reproduces the pool's original look (size 0.16, opacity 0.95, neutral
  * colour). Size grows with sqrt(strength) so Purple (4) is 2× the base
  * technique size, not 4× — bright without swallowing the technique's
- * shape. The `size` field is the technique-form size curve; the pool's
- * live point size is driven separately per technique from the registry
- * `pointSize` (idle overrides it with IDLE_STAR_SIZE + hard edge), and
- * this helper now supplies only opacity/colour scale to the pool.
+ * shape. The `size` field is the (soft) technique-form size curve; the
+ * pool's live point size is driven separately per technique from the
+ * registry `pointSize` (idle/blue/red/purple/blue-red/converge use tiny
+ * sharp sizes there), and this helper now supplies only opacity/colour
+ * scale to the pool.
  */
 export function glowMaterialState(strength: number, out: GlowMaterialState = { size: 0, opacity: 0, colorScale: 0 }): GlowMaterialState {
   const s = clampGlowStrength(strength)

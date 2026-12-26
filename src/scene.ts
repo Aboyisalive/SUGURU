@@ -191,8 +191,9 @@ export class Scene {
       // technique's target so brightness/size never pop on a switch.
       this.glowStrength = dampGlowStrength(this.glowStrength, TECHNIQUES[this.active.id].glowStrength, dt)
       this.pool.setGlowStrength(this.glowStrength)
-      // Point style (size + sprite hardness) damps the same way, so idle
-      // sharp stars ease into soft technique sprites and back — no pop.
+      // Point style (size + sprite hardness) damps the same way, so
+      // sharp star points ease into/out of the soft-sprite techniques
+      // and back — no pop.
       this.pointSize = dampGlowStrength(this.pointSize, TECHNIQUES[this.active.id].pointSize, dt)
       this.hardEdge = dampGlowStrength(this.hardEdge, TECHNIQUES[this.active.id].hardEdge, dt)
       this.pool.setPointStyle(this.pointSize, this.hardEdge)

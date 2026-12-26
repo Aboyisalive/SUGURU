@@ -69,6 +69,10 @@ export interface HandFeature {
   indexTip: { x: number; y: number }
   middleTip: { x: number; y: number }
   thumbTip: { x: number; y: number }
+  /** thumbTip→indexTip distance / palmLength (pinch reads <= ~0.38). */
+  thumbIndexRatio: number
+  /** thumbTip→middleTip distance / palmLength (Purple arm reads < ~0.32). */
+  thumbMiddleRatio: number
   /** Index finger points up (tip well above its MCP, mostly vertical). */
   indexUp: boolean
   /** Index+middle point sideways (sword posture), mostly horizontal. */
@@ -221,6 +225,8 @@ export function extractFeature(
     indexTip: { x: hand[INDEX_TIP].x, y: hand[INDEX_TIP].y },
     middleTip: { x: hand[MIDDLE_TIP].x, y: hand[MIDDLE_TIP].y },
     thumbTip: { x: hand[THUMB_TIP].x, y: hand[THUMB_TIP].y },
+    thumbIndexRatio: dist(hand[THUMB_TIP], hand[INDEX_TIP]) / palmLength,
+    thumbMiddleRatio: dist(hand[THUMB_TIP], hand[MIDDLE_TIP]) / palmLength,
     indexUp: pointingUp(hand, FINGERS[0]),
     twoFingersHorizontal:
       extended[0] && extended[1] && !extended[2] && !extended[3] &&
@@ -266,20 +272,74 @@ function isFist(hand: HandFeature): boolean {
   return hand.extendedCount === 0
 }
 
+/** Centre distance between the two hands, relative to average palm length. */
+function centreGap(ctx: MatchContext): number {
+  const [a, b] = ctx.hands
+  return dist(a.center, b.center) / ((a.palmLength + b.palmLength) / 2)
+}
+
+/**
+ * Pinch ratios (thumbTip distance / palmLength): a pinch has the thumb
+ * touching the INDEX tip (thumbIndexRatio <= ~0.38) while the thumb is
+ * NOT close to the middle tip (thumbMiddleRatio >= ~0.55). The second
+ * clause keeps the Hollow Purple arm pose (thumb on the middle tip)
+ * from reading as a pinch.
+ */
+export const PINCH_MAX_THUMB_INDEX_RATIO = 0.38
+export const PINCH_MIN_THUMB_MIDDLE_RATIO = 0.55
+
+function isPinch(hand: HandFeature): boolean {
+  return (
+    hand.thumbIndexRatio <= PINCH_MAX_THUMB_INDEX_RATIO &&
+    hand.thumbMiddleRatio >= PINCH_MIN_THUMB_MIDDLE_RATIO
+  )
+}
+
+/**
+ * Blue+Red clasp: TWO hands close together, one closed fist resting
+ * on/over the other open hand. Handedness labels are ignored (either
+ * assignment passes): camera mirroring/occlusion mislabels hands, so
+ * requiring right=fist/left=open loses real clasps. Proximity accepts
+ * wristGap <= ~1.9 OR centreGap <= ~1.5 palm lengths — a clasp seen
+ * from the side can stretch the wrist gap while the hand centres stay
+ * stacked, and vice versa; a fist beside a distant open hand meets
+ * neither bound. The open hand may read as few as 2 extended fingers
+ * under occlusion. The fist hand stays strict: 0 extended, or at most
+ * 1 extended only when the other hand is clearly open (>= 3), so a
+ * generic two-hand shape cannot qualify by accident.
+ */
+export const CLASP_MAX_WRIST_GAP = 1.9
+export const CLASP_MAX_CENTRE_GAP = 1.5
+
+function claspAssignment(fistHand: HandFeature, openHand: HandFeature): boolean {
+  if (openHand.extendedCount < 2) return false
+  if (fistHand.extendedCount === 0) return true
+  return fistHand.extendedCount <= 1 && openHand.extendedCount >= 3
+}
+
+function isBlueRedClasp(ctx: MatchContext): boolean {
+  if (ctx.hands.length < 2) return false
+  if (wristGap(ctx) > CLASP_MAX_WRIST_GAP && centreGap(ctx) > CLASP_MAX_CENTRE_GAP) return false
+  const [a, b] = ctx.hands
+  return claspAssignment(a, b) || claspAssignment(b, a)
+}
+
 const matchers: Record<string, Matcher> = {
   // Gojo Blue: right hand, one finger raised (pointing up).
   blue: ({ hands }) => hands.some((h) => isRightHand(h.handedness) && indexOnlyUp(h)),
   // Gojo Red: left hand, one finger raised (pointing up).
   red: ({ hands }) => hands.some((h) => isLeftHand(h.handedness) && indexOnlyUp(h)),
-  // Fist close: any closed fist. This covers both the single-hand
-  // closed fist and the Blue+Red clasp (fist over the open hand — the
-  // clasp's top hand is a fist, so one test subsumes the old
-  // wrists-close check). While held, the pool converges to a singular
-  // central point (see effects/fist.ts); release disperses to idle.
-  // No other technique uses a fist, so this cannot preempt them: the
-  // config walk hits blue-red first, but Blue/Red/domains all require
-  // extended fingers a fist by definition lacks.
-  'blue-red': ({ hands }) => hands.some(isFist),
+  // Blue+Red: fist clasped on an open hand (see isBlueRedClasp). Two
+  // spheres side by side (effects/blueRed.ts). Checked before
+  // converge in GESTURE_CONFIG, and converge explicitly excludes the
+  // clasp, so the fist in a clasp never reads as a single-fist point.
+  'blue-red': (ctx) => isBlueRedClasp(ctx),
+  // Convergence: a single closed fist (either hand) OR a thumb–index
+  // pinch (see isPinch), held ~250ms. The whole pool gathers to one
+  // tiny white point (effects/converge.ts); release disperses to
+  // idle. A fist+open-hand clasp is blue-red, never converge.
+  converge: (ctx) =>
+    !isBlueRedClasp(ctx) && ctx.hands.some((h) => isFist(h) || isPinch(h)),
   // Sukuna domain: palms pressed together — both hands fingers-up, wrists
   // close, centres nearly aligned, fingertips grouped per hand (not alternating).
   'sukuna-domain': (ctx) => {
@@ -346,6 +406,10 @@ export const GESTURE_CONFIG: StaticGestureConfig[] = [
   { id: 'gojo-domain', matcher: matchers['gojo-domain'], holdMs: 400, releaseMs: 350, enabled: true },
   { id: 'blue', matcher: matchers.blue, holdMs: 250, releaseMs: 250, enabled: true },
   { id: 'red', matcher: matchers.red, holdMs: 250, releaseMs: 250, enabled: true },
+  // After blue-red (priority) and blue/red: a pinch that also reads as
+  // a clean index-up is Blue/Red; the typical pinch (index bent to the
+  // thumb) matches only converge. The matcher itself excludes clasps.
+  { id: 'converge', matcher: matchers.converge, holdMs: 250, releaseMs: 250, enabled: true },
   { id: 'bankai', matcher: matchers.bankai, holdMs: 150, releaseMs: 300, enabled: false },
   // Naruto: mapping exists, gestures undefined — enable when poses are designed.
   { id: 'rasengan', matcher: matchers.rasengan, holdMs: 150, releaseMs: 300, enabled: false },
@@ -376,6 +440,10 @@ export interface FeatureSummary {
   indexUp: boolean
   fingersUp: boolean
   indexMiddleCrossed: boolean
+  /** thumbTip→middleTip / palmLength (Purple arm/debug `tm:`). */
+  thumbMiddleRatio: number
+  /** thumbTip→indexTip / palmLength (pinch/debug `ti:`). */
+  thumbIndexRatio: number
 }
 
 export interface GestureOutput {
@@ -459,6 +527,8 @@ export class GestureDetector {
       indexUp: f.indexUp,
       fingersUp: f.fingersUp,
       indexMiddleCrossed: f.indexMiddleCrossed,
+      thumbMiddleRatio: f.thumbMiddleRatio,
+      thumbIndexRatio: f.thumbIndexRatio,
     }))
     const output = (
       technique: TechniqueId,

@@ -207,7 +207,8 @@ scene.start(() => {
             .map(
               (f) =>
                 `${f.handedness} ext ${f.extended.map((e) => (e ? '1' : '0')).join('')} ` +
-                `thumb:${f.thumbExtended ? 'ext' : 'fold'} indexUp:${f.indexUp ? 'yes' : 'no'} fingersUp:${f.fingersUp ? 'yes' : 'no'} crossed:${f.indexMiddleCrossed ? 'yes' : 'no'}`,
+                `thumb:${f.thumbExtended ? 'ext' : 'fold'} indexUp:${f.indexUp ? 'yes' : 'no'} fingersUp:${f.fingersUp ? 'yes' : 'no'} crossed:${f.indexMiddleCrossed ? 'yes' : 'no'} ` +
+                `tm:${f.thumbMiddleRatio.toFixed(2)} ti:${f.thumbIndexRatio.toFixed(2)}`,
             )
             .join('\n')
     updateDebug(output.matched, output.candidate, tracked.hands.length, featuresText)
