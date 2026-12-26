@@ -33,6 +33,7 @@ import {
   flowVelocity,
   idleLayerForIndex,
   idleStarTarget,
+  isCentreClustered,
   shootingStarPose,
   wrapToRange,
 } from '../src/effects/idleLayers.ts'
@@ -472,6 +473,38 @@ describe('fist-clasp convergence targets', () => {
       assert.ok(radiusAt(k / 20, 1.3) <= maxR * 1.001, `stream seed ${k / 20} exceeds max radius`)
     }
     assert.equal(fistStreamTarget(1, 0, 0, 0.5, false, 0, halfHeight, out), out)
+  })
+
+  it('settled fist positions read as centre-clustered (idle reseeds + disperses), dispersed field does not', () => {
+    const halfWidth = 14
+    const halfHeight = 8
+    const cameraZ = 14
+    const count = 200
+    const normalized = new Float32Array(count * 3)
+    const target = { x: 0, y: 0, z: 0, r: 0, g: 0, b: 0 }
+    for (let k = 0; k < count; k++) {
+      const theta = k * 1.7
+      const uy = ((k % 17) / 8) - 1
+      const ring = Math.sqrt(Math.max(0, 1 - uy * uy))
+      const dx = ring * Math.cos(theta)
+      const dz = ring * Math.sin(theta)
+      const seed = (k % 23) / 23
+      if (k % 20 < 13) fistCoreTarget(dx, uy, dz, seed, seed, 2.3, halfHeight, target)
+      else fistStreamTarget(dx, uy, dz, seed, dx >= 0, 2.3, halfHeight, target)
+      const ds = Math.max((cameraZ - target.z) / cameraZ, 0.35)
+      normalized[k * 3] = target.x / (halfWidth * ds)
+      normalized[k * 3 + 1] = target.y / (halfHeight * ds)
+      normalized[k * 3 + 2] = target.z
+    }
+    assert.equal(isCentreClustered(normalized, count), true)
+    // Uniform dispersed field: ~1% near centre, below the fraction threshold.
+    const dispersed = new Float32Array(count * 3)
+    for (let k = 0; k < count; k++) {
+      dispersed[k * 3] = -1.3 + (k % 20) * (2.6 / 19)
+      dispersed[k * 3 + 1] = -1.25 + Math.floor(k / 20) * (2.5 / 9)
+    }
+    assert.equal(isCentreClustered(dispersed, count), false)
+    assert.equal(isCentreClustered(dispersed, 0), false)
   })
 })
 

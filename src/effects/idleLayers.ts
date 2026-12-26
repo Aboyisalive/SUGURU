@@ -112,6 +112,39 @@ export interface IdleStarTarget {
   b: number
 }
 
+/**
+ * Centre-cluster detection for the idle sync path: if at least half
+ * the (normalized) live positions sit within IDLE_CENTRE_CLUSTER_RADIUS
+ * of centre — the settled fist-convergence state, where ~65% of the
+ * pool is the core ball — adopting them as idle sim state would leave
+ * a centre blob that the flow field can only leak away over tens of
+ * seconds (a point has no flow differential). IdleEffect reseeds to
+ * the dispersed home field instead, so fist release visibly disperses
+ * to the starfield through the normal morph. A uniform dispersed
+ * field puts ~1% inside this radius; sphere techniques sit below the
+ * fraction threshold and keep the adopt-live-positions sync.
+ */
+export const IDLE_CENTRE_CLUSTER_RADIUS = 0.15
+export const IDLE_CENTRE_CLUSTER_FRACTION = 0.5
+
+/** True when >= fraction of normalized [nx,ny,z] triples are near centre. */
+export function isCentreClustered(
+  normalized: ArrayLike<number>,
+  count: number,
+  radius: number = IDLE_CENTRE_CLUSTER_RADIUS,
+  fraction: number = IDLE_CENTRE_CLUSTER_FRACTION,
+): boolean {
+  if (!(count > 0)) return false
+  const r2 = radius * radius
+  let near = 0
+  for (let i = 0; i < count; i++) {
+    const nx = normalized[i * 3]
+    const ny = normalized[i * 3 + 1]
+    if (nx * nx + ny * ny < r2) near++
+  }
+  return near / count >= fraction
+}
+
 export function idleStarTarget(
   nx: number,
   ny: number,
@@ -132,7 +165,7 @@ export function idleStarTarget(
   // lifted vs the soft-sprite era because a hard-edged 2px star disc
   // carries far less integrated light than a big soft gradient blob.
   const dimHash = (seed * 7.31) % 1
-  const dim = dimHash < 0.4 ? 0.28 : dimHash < 0.7 ? 0.55 : 1
+  const dim = dimHash < 0.4 ? 0.13 : dimHash < 0.7 ? 0.34 : 1
   const brightness =
     (0.34 + 0.42 * twinkle) * depthBrightness(z, cameraZ) * (seed > 0.93 ? 1.5 : 1) * dim
   out.x = nx * halfWidth * ds

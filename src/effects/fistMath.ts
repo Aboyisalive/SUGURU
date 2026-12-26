@@ -12,7 +12,7 @@
  */
 
 /** Core radius as a fraction of half-height: the singular central point. */
-export const FIST_CORE_RADIUS_FRACTION = 0.17
+export const FIST_CORE_RADIUS_FRACTION = 0.13
 /** Farthest extent of the inflow streams, same units. */
 export const FIST_STREAM_MAX_RADIUS_FRACTION = 0.95
 

@@ -10,8 +10,8 @@ import { fistCoreTarget, fistStreamTarget, type FistTarget } from './fistMath'
  * on release the scene morphs back to the dispersed idle starfield.
  * Target math lives in fistMath.ts (pure, unit-tested).
  *
- * Pool split by index: 65% core, 35% inflow stream; stream side by
- * index parity (even = Blue inflow, odd = Red inflow).
+ * Pool split by index: 65% core, 35% inflow stream; stream colour by
+ * origin side (direction x: left-origin streams Blue, right-origin Red).
  */
 export class FistEffect extends BaseTechniqueEffect {
   readonly id = 'blue-red' as const
@@ -43,7 +43,7 @@ export class FistEffect extends BaseTechniqueEffect {
       if (segment[i] === 0) {
         fistCoreTarget(dx, dy, dz, pattern[i4 + 3], seeds[i], t, R, target)
       } else {
-        fistStreamTarget(dx, dy, dz, seeds[i], i % 2 === 1, t, R, target)
+        fistStreamTarget(dx, dy, dz, seeds[i], dx >= 0, t, R, target)
       }
       pool.setTarget(i, target.x, target.y, target.z, target.r, target.g, target.b)
     }

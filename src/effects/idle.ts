@@ -10,6 +10,7 @@ import {
   flowVelocity,
   idleLayerForIndex,
   idleStarTarget,
+  isCentreClustered,
   wrapToRange,
   type FlowVelocity,
   type IdleStarTarget,
@@ -123,6 +124,9 @@ export class IdleEffect extends BaseTechniqueEffect {
    * Velocities persist — each particle keeps heading the way it was,
    * then the flow field bends it back in. No rendered pop: the first
    * targets written equal the live positions the pool is easing from.
+   * Exception: a settled fist-convergence cluster (see
+   * isCentreClustered) reseeds to the dispersed home field, so fist
+   * release disperses through the morph instead of leaking from centre.
    */
   private syncFromPool(ctx: EffectContext): void {
     const { pool } = this
@@ -135,6 +139,13 @@ export class IdleEffect extends BaseTechniqueEffect {
       this.simPos[i3] = wrapToRange(positions[i3] / Math.max(halfWidth * ds, 1e-6), IDLE_BOUND_X)
       this.simPos[i3 + 1] = wrapToRange(positions[i3 + 1] / Math.max(halfHeight * ds, 1e-6), IDLE_BOUND_Y)
       this.simPos[i3 + 2] = z
+    }
+    // Fist release: live positions are a singular centre cluster.
+    // Adopting them would strand a centre blob the flow can only leak
+    // away slowly, so reseed the dispersed home field instead — the
+    // pool morph then disperses the core out to the starfield.
+    if (isCentreClustered(this.simPos, pool.count)) {
+      this.seedFromHome(pool)
     }
   }
 

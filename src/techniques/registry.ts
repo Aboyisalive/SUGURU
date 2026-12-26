@@ -17,7 +17,7 @@ export const TECHNIQUES: Record<TechniqueId, TechniqueDefinition> = {
   idle: { id: 'idle', label: 'Cursed Energy', character: '—', glowStrength: 1, pointSize: 0.075, hardEdge: 1 },
   blue: { id: 'blue', label: 'Cursed Technique Lapse: Blue', character: 'Gojo', glowStrength: 2.5, pointSize: 0.253, hardEdge: 0 },
   red: { id: 'red', label: 'Reverse Cursed Technique: Red', character: 'Gojo', glowStrength: 2.5, pointSize: 0.253, hardEdge: 0 },
-  'blue-red': { id: 'blue-red', label: 'Lapse: Blue + Reversal: Red', character: 'Gojo', glowStrength: 2.5, pointSize: 0.22, hardEdge: 0.25 },
+  'blue-red': { id: 'blue-red', label: 'Lapse: Blue + Reversal: Red', character: 'Gojo', glowStrength: 2.5, pointSize: 0.18, hardEdge: 0.35 },
   purple: { id: 'purple', label: 'Secret Technique: Hollow Purple', character: 'Gojo', durationSeconds: 3, glowStrength: 4, pointSize: 0.32, hardEdge: 0 },
   'gojo-domain': { id: 'gojo-domain', label: 'Domain Expansion: Infinite Void', character: 'Gojo', glowStrength: 2.5, pointSize: 0.253, hardEdge: 0 },
   'sukuna-domain': { id: 'sukuna-domain', label: 'Domain Expansion: Malevolent Shrine', character: 'Sukuna', glowStrength: 2, pointSize: 0.226, hardEdge: 0 },
