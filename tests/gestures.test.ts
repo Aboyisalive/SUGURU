@@ -7,6 +7,7 @@ import {
   emaLandmarks,
   extractFeature,
   hysteresisFlag,
+  indexMiddleCrossed,
 } from '../src/gestures.ts'
 
 /**
@@ -38,6 +39,8 @@ interface HandOptions {
   sideways?: readonly [boolean, boolean, boolean, boolean]
   thumbTip?: readonly [number, number]
   thumbExtended?: boolean
+  /** Bend index+middle so their tips swap sides (crossed fingers). */
+  crossTips?: boolean
 }
 
 function makeHand(opts: HandOptions = {}): Pt[] {
@@ -77,6 +80,21 @@ function makeHand(opts: HandOptions = {}): Pt[] {
       at(base + 3, mx + CURL_X[f], my + 0.055)
     }
   }
+  if (opts.crossTips) {
+    // Re-aim index (base 5) and middle (base 9) at swapped tips, lerping
+    // the joints so the fingers read straight-but-crossed, still extended.
+    const targets: Array<readonly [number, number, readonly [number, number]]> = [
+      [0, 5, [wx + MCP_OFFSETS[1][0] + 0.035, wy + MCP_OFFSETS[1][1] - 0.205]],
+      [1, 9, [wx + MCP_OFFSETS[0][0] - 0.02, wy + MCP_OFFSETS[0][1] - 0.215]],
+    ]
+    for (const [f, base, [tx, ty]] of targets) {
+      if (!extended[f]) continue // a curled finger stays curled
+      const [mx, my] = [pts[base].x, pts[base].y]
+      at(base + 1, mx + (tx - mx) / 3, my + (ty - my) / 3)
+      at(base + 2, mx + (2 * (tx - mx)) / 3, my + (2 * (ty - my)) / 3)
+      at(base + 3, tx, ty)
+    }
+  }
   return pts
 }
 
@@ -88,6 +106,12 @@ function tracked(hands: Pt[][], handedness: Handedness[]) {
 
 const indexUp = (wrist: readonly [number, number] = [0.4, 0.75]) =>
   makeHand({ wrist, extended: [true, false, false, false] })
+/** The Void sign: index+middle extended and crossed, ring+pinky curled. */
+const crossedVoid = (wrist: readonly [number, number] = [0.4, 0.75]) =>
+  makeHand({ wrist, extended: [true, true, false, false], crossTips: true })
+/** Same finger extension as the Void sign, but tips parallel (uncrossed). */
+const parallelTwo = (wrist: readonly [number, number] = [0.4, 0.75]) =>
+  makeHand({ wrist, extended: [true, true, false, false] })
 const openUp = (wrist: readonly [number, number]) => makeHand({ wrist })
 const fist = (wrist: readonly [number, number]) =>
   makeHand({ wrist, extended: [false, false, false, false] })
@@ -179,6 +203,53 @@ describe('matchers', () => {
     assert.equal(config('sukuna-domain').matcher(interleaved), false)
   })
 
+  it('Gojo Void: one crossed-hand sign fires (either hand, mirrored too)', () => {
+    for (const handedness of ['Right', 'Left', 'Unknown'] as const) {
+      const f = extractFeature(crossedVoid(), handedness, 0)!
+      assert.equal(f.indexMiddleCrossed, true, handedness)
+      assert.deepEqual([...f.extended], [true, true, false, false], handedness)
+      assert.equal(config('gojo-domain').matcher({ hands: [f] }), true, handedness)
+    }
+    // Mirrored landmarks (camera flip): the hand-local axis flips with the
+    // hand, so crossing still reads — no handedness label needed.
+    const mirrored = crossedVoid().map((p) => ({ x: 1 - p.x, y: p.y, z: p.z }))
+    assert.equal(indexMiddleCrossed(mirrored), true)
+    assert.equal(
+      config('gojo-domain').matcher({ hands: [extractFeature(mirrored, 'Left', 0)!] }),
+      true,
+    )
+  })
+
+  it('Gojo Void: uncrossed parallel fingers and open hands do not fire', () => {
+    const parallel = extractFeature(parallelTwo(), 'Right', 0)!
+    assert.equal(parallel.indexMiddleCrossed, false)
+    assert.equal(config('gojo-domain').matcher({ hands: [parallel] }), false)
+    // Sideways "sword" pair (Getsuga pose) is not crossed either.
+    const sword = extractFeature(
+      makeHand({ extended: [true, true, false, false], sideways: [true, true, false, false] }),
+      'Right',
+      0,
+    )!
+    assert.equal(sword.indexMiddleCrossed, false)
+    assert.equal(config('gojo-domain').matcher({ hands: [sword] }), false)
+  })
+
+  it('Gojo Void: ring+pinky must be curled (crossed + ring up fails)', () => {
+    const ringUp = extractFeature(
+      makeHand({ extended: [true, true, true, false], crossTips: true }),
+      'Right',
+      0,
+    )!
+    assert.equal(ringUp.indexMiddleCrossed, true) // geometry crossed...
+    assert.equal(config('gojo-domain').matcher({ hands: [ringUp] }), false) // ...pose rejected
+    const middleDown = extractFeature(
+      makeHand({ extended: [true, false, false, false], crossTips: true }),
+      'Right',
+      0,
+    )!
+    assert.equal(config('gojo-domain').matcher({ hands: [middleDown] }), false)
+  })
+
   it('Naruto/Bankai placeholders stay disabled and never match', () => {
     const ctx = { hands: [extractFeature(openUp([0.4, 0.75]), 'Right', 0)!] }
     for (const id of ['bankai', 'rasengan', 'rasen-shuriken']) {
@@ -257,6 +328,17 @@ describe('GestureDetector', () => {
       out = d.update(tracked([jittered], ['Right']), frame * 16)
     }
     assert.equal(out.technique, 'blue')
+  })
+
+  it('activates Gojo domain from a single crossed hand after 400ms', () => {
+    const d = new GestureDetector()
+    const frame = () => tracked([crossedVoid()], ['Right'])
+
+    assert.equal(d.update(frame(), 0).candidate?.id, 'gojo-domain')
+    assert.equal(d.update(frame(), 399).technique, 'idle')
+    const out = d.update(frame(), 400)
+    assert.equal(out.technique, 'gojo-domain')
+    assert.equal(out.featureSummary[0].indexMiddleCrossed, true)
   })
 
   it('holds Gojo domain for the full 400ms', () => {

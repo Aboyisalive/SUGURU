@@ -75,6 +75,8 @@ export interface HandFeature {
   twoFingersHorizontal: boolean
   /** All fingertips above the wrist (fingers-up posture). */
   fingersUp: boolean
+  /** Index/middle tips crossed (x-order inverted vs their knuckles, hand-local). */
+  indexMiddleCrossed: boolean
   extendedCount: number
 }
 
@@ -159,6 +161,36 @@ function pointingSideways(hand: readonly LandmarkPoint[], finger: (typeof FINGER
   return Math.abs(dx) > Math.abs(dy) * 1.4
 }
 
+/**
+ * Are the index and middle fingertips crossed? Measured in hand-local
+ * coordinates: project both tips onto the knuckle axis (index MCP →
+ * pinky MCP). Uncrossed, the index tip stays on the index-knuckle side
+ * of the middle tip along that axis; crossed, its order inverts by a
+ * margin. Using the hand's own axis makes the test invariant to hand
+ * rotation, handedness, and camera mirroring — the axis flips together
+ * with the hand, so no label-dependent sign juggling is needed. Pure
+ * geometry (extension is checked by the matcher). Exported for tests.
+ */
+export function indexMiddleCrossed(hand: readonly LandmarkPoint[]): boolean {
+  if (hand.length < 21) return false
+  const axisX = hand[PINKY_MCP].x - hand[INDEX_MCP].x
+  const axisY = hand[PINKY_MCP].y - hand[INDEX_MCP].y
+  const axisLen = Math.hypot(axisX, axisY)
+  if (axisLen < 1e-6) return false
+  const ux = axisX / axisLen
+  const uy = axisY / axisLen
+  const along = (p: LandmarkPoint, origin: LandmarkPoint): number =>
+    (p.x - origin.x) * ux + (p.y - origin.y) * uy
+  const knuckleGap = along(hand[MIDDLE_MCP], hand[INDEX_MCP])
+  if (knuckleGap < 1e-6) return false
+  // >0 once the index tip passes the middle tip along the knuckle axis.
+  const tipGap = along(hand[INDEX_TIP], hand[MIDDLE_TIP])
+  const palmLength = Math.max(dist(hand[WRIST], hand[MIDDLE_MCP]), 1e-6)
+  // Margin past the crossing point, in both knuckle-spacing and palm
+  // units, so near-parallel fingers with landmark jitter don't trip it.
+  return tipGap > Math.max(knuckleGap * 0.3, palmLength * 0.1)
+}
+
 export function extractFeature(
   hand: readonly LandmarkPoint[],
   handedness: Handedness,
@@ -194,6 +226,7 @@ export function extractFeature(
       extended[0] && extended[1] && !extended[2] && !extended[3] &&
       pointingSideways(hand, FINGERS[0]) && pointingSideways(hand, FINGERS[1]),
     fingersUp,
+    indexMiddleCrossed: indexMiddleCrossed(hand),
     extendedCount: extended.filter(Boolean).length,
   }
 }
@@ -272,8 +305,15 @@ const matchers: Record<string, Matcher> = {
     if (centreGap > 1.1) return false
     return !tipsAlternate(a, b)
   },
-  // Gojo domain: interlaced hands — both fingers-up, fingertips interleaved.
+  // Gojo domain, primary: ONE hand, index+middle extended and crossed,
+  // ring+pinky curled (the faithful Void sign). Either hand — the
+  // crossing test is hand-local, so mirroring/handedness don't matter.
+  // Alternative (kept): two hands with interlaced, fingers-up tips.
   'gojo-domain': (ctx) => {
+    const crossed = ctx.hands.some(
+      (h) => h.extended[0] && h.extended[1] && !h.extended[2] && !h.extended[3] && h.indexMiddleCrossed,
+    )
+    if (crossed) return true
     const up = fullFingersUpPairs(ctx)
     if (!up) return false
     const [a, b] = up
@@ -350,6 +390,7 @@ export interface FeatureSummary {
   thumbExtended: boolean
   indexUp: boolean
   fingersUp: boolean
+  indexMiddleCrossed: boolean
 }
 
 export interface GestureOutput {
@@ -432,6 +473,7 @@ export class GestureDetector {
       thumbExtended: f.thumbExtended,
       indexUp: f.indexUp,
       fingersUp: f.fingersUp,
+      indexMiddleCrossed: f.indexMiddleCrossed,
     }))
     const output = (
       technique: TechniqueId,
