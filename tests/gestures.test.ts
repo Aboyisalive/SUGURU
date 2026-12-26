@@ -322,6 +322,9 @@ describe('per-technique glow', () => {
     assert.ok(mid.size > idle.size && hot.size > mid.size)
     assert.ok(mid.colorScale > idle.colorScale && hot.colorScale > mid.colorScale)
     assert.ok(hot.size < BASE_PARTICLE_SIZE * 4) // sqrt growth, not linear blow-up
+    // Gains saturate so dense additive stacking cannot blow out white.
+    assert.ok(hot.opacity <= 1.05 && hot.colorScale < 1.6, `hot ${hot.opacity}/${hot.colorScale}`)
+    assert.ok(glowMaterialState(99).opacity <= 1.05)
     assert.equal(clampGlowStrength(Number.NaN), 1)
     assert.equal(clampGlowStrength(99), 5)
   })

@@ -39,8 +39,12 @@ export function clampGlowStrength(strength: number): number {
 export function glowMaterialState(strength: number, out: GlowMaterialState = { size: 0, opacity: 0, colorScale: 0 }): GlowMaterialState {
   const s = clampGlowStrength(strength)
   out.size = BASE_PARTICLE_SIZE * Math.sqrt(s)
-  out.opacity = Math.min(1.15, 0.87 + 0.08 * s)
-  out.colorScale = 0.75 + 0.25 * s
+  // Opacity and colour gains saturate early: dense techniques already
+  // stack thousands of sprites additively, so extra gain only blows
+  // the shape out to white. Strength 1 still maps to the pool's
+  // original look (0.95 opacity, neutral colour).
+  out.opacity = Math.min(1.05, 0.95 + (s - 1) * 0.05)
+  out.colorScale = 1 + (s - 1) * 0.18
   return out
 }
 
