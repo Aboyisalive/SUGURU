@@ -34,4 +34,16 @@ export interface TechniqueDefinition {
    * Blue/Red sit ~2–2.5, idle is neutral (1).
    */
   glowStrength: number
+  /**
+   * Shared-pool point size (world units) for this state, damped toward
+   * in the scene so switches never pop. Idle is a tiny star size
+   * (IDLE_STAR_SIZE); forms are ~BASE_PARTICLE_SIZE * sqrt(glowStrength)
+   * so they stay dense and smooth.
+   */
+  pointSize: number
+  /**
+   * Sprite hardness 0..1: 0 = soft radial-gradient glow sprite (forms),
+   * 1 = hard-edged sharp star disc (idle). Damped like pointSize.
+   */
+  hardEdge: number
 }

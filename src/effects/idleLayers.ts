@@ -94,6 +94,57 @@ export function flowVelocity(
 }
 
 /**
+ * One idle star's render target from its simulated normalized position:
+ * projected into world space at its depth, with a deterministic
+ * brightness tier + slow twinkle, so the field reads as sparse tiny
+ * stars of varied brightness over black. Pure and allocation-free
+ * (reused `out`) so IdleEffect and the unit tests share exactly this
+ * mapping. Every particle renders at its own dispersed position — there
+ * is deliberately no centre term here; convergence to a point belongs
+ * only to the fist-clasp state (see effects/fistMath.ts).
+ */
+export interface IdleStarTarget {
+  x: number
+  y: number
+  z: number
+  r: number
+  g: number
+  b: number
+}
+
+export function idleStarTarget(
+  nx: number,
+  ny: number,
+  z: number,
+  seed: number,
+  phase: number,
+  mix: number,
+  elapsed: number,
+  halfWidth: number,
+  halfHeight: number,
+  cameraZ: number,
+  out: IdleStarTarget,
+): IdleStarTarget {
+  const ds = Math.max((cameraZ - z) / cameraZ, 0.35)
+  const twinkle = 0.5 + 0.5 * Math.sin(elapsed * (0.5 + seed * 0.8) + phase)
+  // Brightness tiers (40% faint, 30% mid, 30% full) plus a rare bright
+  // minority: varied star brightness over near-black. The base is
+  // lifted vs the soft-sprite era because a hard-edged 2px star disc
+  // carries far less integrated light than a big soft gradient blob.
+  const dimHash = (seed * 7.31) % 1
+  const dim = dimHash < 0.4 ? 0.28 : dimHash < 0.7 ? 0.55 : 1
+  const brightness =
+    (0.34 + 0.42 * twinkle) * depthBrightness(z, cameraZ) * (seed > 0.93 ? 1.5 : 1) * dim
+  out.x = nx * halfWidth * ds
+  out.y = ny * halfHeight * ds
+  out.z = z
+  out.r = brightness * (0.72 + 0.16 * mix)
+  out.g = brightness * (0.84 - 0.09 * mix)
+  out.b = brightness
+  return out
+}
+
+/**
  * Brightness by depth: nearer particles (large z) are brighter, far
  * ones dimmer — the opacity companion to size attenuation, which
  * already makes near particles larger on screen. Normalized to 1 at

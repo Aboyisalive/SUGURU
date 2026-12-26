@@ -1,8 +1,14 @@
 import * as THREE from 'three'
-import { BASE_PARTICLE_SIZE, glowMaterialState, type GlowMaterialState } from './glow'
-import { dampFactor, morphWeight, TRANSITION_SECONDS } from './transition'
+import { IDLE_STAR_SIZE, MAX_POINT_SIZE_PX, glowMaterialState, type GlowMaterialState } from './glow'
+import { clamp01, dampFactor, morphWeight, TRANSITION_SECONDS } from './transition'
 
-/** Soft round sprite so points look like glowing motes, not squares. */
+/**
+ * Soft round sprite so points look like glowing motes, not squares.
+ * Still used directly by the ambient backdrop (nebula/shooting star);
+ * the pool blends this gradient with a procedural hard disc in its
+ * shader (see ParticlePool), so technique forms keep the soft sprite
+ * while idle sharpens it into a star point.
+ */
 let sharedSprite: THREE.Texture | null = null
 export function spriteTexture(): THREE.Texture {
   if (sharedSprite) return sharedSprite
@@ -49,6 +55,20 @@ export class ParticlePool {
   private readonly material: THREE.PointsMaterial
   /** Reused scratch for glow mapping — setGlowStrength allocates nothing. */
   private readonly glowScratch: GlowMaterialState = { size: 0, opacity: 0, colorScale: 0 }
+  /**
+   * Shader uniforms injected via onBeforeCompile (shared objects, so
+   * setPointStyle updates stay live before/after first compile):
+   * uHardEdge blends the soft sprite gradient into a hard-edged star
+   * disc; uMaxPointSize caps gl_PointSize in device pixels.
+   */
+  private readonly pointUniforms = {
+    uHardEdge: { value: 1 },
+    uMaxPointSize: {
+      value:
+        MAX_POINT_SIZE_PX *
+        (typeof window !== 'undefined' ? Math.min(window.devicePixelRatio || 1, 2) : 1),
+    },
+  }
 
   /** Snapshot of live buffers at a technique switch (morph start). */
   private readonly fromPositions: Float32Array
@@ -79,12 +99,18 @@ export class ParticlePool {
       this.positions.set([this.targetPositions[i * 3], this.targetPositions[i * 3 + 1], this.targetPositions[i * 3 + 2]], i * 3)
     }
 
+    // Per-particle point-size multiplier (0.7..1.3 from the stable seed):
+    // varied star sizes at idle, mild grain in dense forms.
+    const pointSizes = new Float32Array(count)
+    for (let i = 0; i < count; i++) pointSizes[i] = 0.7 + this.seeds[i] * 0.6
+
     this.geometry = new THREE.BufferGeometry()
     this.geometry.setAttribute('position', new THREE.BufferAttribute(this.positions, 3))
     this.geometry.setAttribute('color', new THREE.BufferAttribute(this.colors, 3))
+    this.geometry.setAttribute('aSize', new THREE.BufferAttribute(pointSizes, 1))
 
     this.material = new THREE.PointsMaterial({
-      size: BASE_PARTICLE_SIZE,
+      size: IDLE_STAR_SIZE,
       map: spriteTexture(),
       vertexColors: true,
       transparent: true,
@@ -93,6 +119,36 @@ export class ParticlePool {
       depthWrite: false,
       sizeAttenuation: true,
     })
+    // Star-sharp ↔ soft-glow sprite blend + per-particle size + point cap,
+    // injected into the built-in Points shader so the pool keeps Three's
+    // size-attenuation scale handling. uHardEdge=0 reproduces the original
+    // soft gradient exactly (techniques); =1 is a hard-edged disc (idle
+    // stars). The scene damps both size and hardness per technique.
+    this.material.onBeforeCompile = (shader) => {
+      Object.assign(shader.uniforms, this.pointUniforms)
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nattribute float aSize;\nuniform float uMaxPointSize;')
+        .replace('gl_PointSize = size;', 'gl_PointSize = size * aSize;')
+        .replace(
+          '#include <worldpos_vertex>',
+          'gl_PointSize = clamp(gl_PointSize, 1.0, uMaxPointSize);\n#include <worldpos_vertex>',
+        )
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', '#include <common>\nuniform float uHardEdge;')
+        .replace(
+          '#include <map_particle_fragment>',
+          [
+            '#ifdef USE_MAP',
+            'vec2 spCoord = vec2(gl_PointCoord.x, 1.0 - gl_PointCoord.y);',
+            'float spSoft = texture2D(map, spCoord).a;',
+            'float spDist = length(gl_PointCoord - vec2(0.5)) * 2.0;',
+            'float spHard = 1.0 - smoothstep(0.55, 0.72, spDist);',
+            'diffuseColor.a *= mix(spSoft, spHard, uHardEdge);',
+            '#endif',
+          ].join('\n'),
+        )
+    }
+    this.material.customProgramCacheKey = () => 'suguru-shared-points-v1'
 
     this.points = new THREE.Points(this.geometry, this.material)
     this.points.frustumCulled = false
@@ -110,16 +166,29 @@ export class ParticlePool {
   }
 
   /**
-   * Drives the material's size/opacity/colour multiplier from a glow
-   * strength (the bloom-equivalent; see glow.ts). The scene damps the
-   * strength value itself, so this just applies the current frame's
-   * value — no allocation, no popping.
+   * Drives the material's opacity/colour multiplier from a glow strength
+   * (the bloom-equivalent; see glow.ts). Point size/hardness are driven
+   * separately by setPointStyle (per-technique registry values, damped
+   * in the scene), so idle can be tiny sharp stars while forms stay
+   * large soft sprites. The scene damps the strength value itself, so
+   * this just applies the current frame's value — no allocation, no
+   * popping.
    */
   setGlowStrength(strength: number): void {
     const s = glowMaterialState(strength, this.glowScratch)
-    this.material.size = s.size
     this.material.opacity = s.opacity
     this.material.color.setScalar(s.colorScale)
+  }
+
+  /**
+   * Applies the current (already damped) point size + sprite hardness:
+   * size in world units (material.size, per-particle aSize and
+   * sizeAttenuation do the rest, capped in-shader), hardness 0..1
+   * (0 soft gradient sprite, 1 hard-edged star disc).
+   */
+  setPointStyle(size: number, hardEdge: number): void {
+    this.material.size = size
+    this.pointUniforms.uHardEdge.value = clamp01(hardEdge)
   }
 
   /**

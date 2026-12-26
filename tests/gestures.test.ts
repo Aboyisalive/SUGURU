@@ -10,7 +10,7 @@ import {
   indexMiddleCrossed,
 } from '../src/gestures.ts'
 import { TECHNIQUES } from '../src/techniques/registry.ts'
-import { BASE_PARTICLE_SIZE, clampGlowStrength, dampGlowStrength, glowMaterialState } from '../src/effects/glow.ts'
+import { BASE_PARTICLE_SIZE, IDLE_STAR_SIZE, MAX_POINT_SIZE_PX, clampGlowStrength, dampGlowStrength, glowMaterialState } from '../src/effects/glow.ts'
 import {
   TRANSITION_SECONDS,
   TRANSITION_STAGGER,
@@ -26,6 +26,7 @@ import {
   depthBrightness,
   flowVelocity,
   idleLayerForIndex,
+  idleStarTarget,
   shootingStarPose,
   wrapToRange,
 } from '../src/effects/idleLayers.ts'
@@ -340,6 +341,61 @@ describe('per-technique glow', () => {
     // One frame at 60fps moves only a fraction of the gap (no pop).
     const oneFrame = dampGlowStrength(1, 4, 1 / 60)
     assert.ok(oneFrame > 1 && oneFrame < 1.3, `one frame moved to ${oneFrame}`)
+  })
+})
+
+describe('idle star point style (sharp stars, soft forms)', () => {
+  it('idle point size is a capped tiny star, forms stay large soft sprites', () => {
+    assert.equal(TECHNIQUES.idle.pointSize, IDLE_STAR_SIZE)
+    assert.ok(IDLE_STAR_SIZE <= 0.08, `idle star size ${IDLE_STAR_SIZE} exceeds cap`)
+    assert.ok(IDLE_STAR_SIZE < BASE_PARTICLE_SIZE * 0.5, 'idle stars must be far smaller than form points')
+    assert.equal(TECHNIQUES.idle.hardEdge, 1) // hard-edged star disc
+    for (const def of Object.values(TECHNIQUES)) {
+      assert.ok(def.pointSize > 0 && def.hardEdge >= 0 && def.hardEdge <= 1, def.id)
+      assert.ok(def.pointSize <= BASE_PARTICLE_SIZE * Math.sqrt(Math.max(def.glowStrength, 1)) + 0.003, def.id)
+      if (def.id !== 'idle') {
+        assert.ok(def.pointSize > IDLE_STAR_SIZE * 2, `${def.id} form points must stay dense/large`)
+      }
+    }
+    assert.ok(MAX_POINT_SIZE_PX >= 32 && MAX_POINT_SIZE_PX <= 96, `point cap ${MAX_POINT_SIZE_PX}px`)
+  })
+
+  it('idle targets are dispersed across the canvas, not centre-concentrated', () => {
+    const halfWidth = 14
+    const halfHeight = 8
+    const out = { x: 0, y: 0, z: 0, r: 0, g: 0, b: 0 }
+    let total = 0
+    let nearCentre = 0
+    let radiusSum = 0
+    const brightnesses: number[] = []
+    // Uniform grid over the normalized idle bounds (z=0 plane).
+    for (let gx = 0; gx <= 40; gx++) {
+      for (let gy = 0; gy <= 40; gy++) {
+        const nx = -1.35 + (gx / 40) * 2.7
+        const ny = -1.25 + (gy / 40) * 2.5
+        const seed = ((gx * 31 + gy * 17) % 997) / 997
+        idleStarTarget(nx, ny, 0, seed, seed * 40, seed, 2.5, halfWidth, halfHeight, 14, out)
+        const radius = Math.hypot(out.x, out.y)
+        radiusSum += radius
+        total++
+        if (radius < 0.12 * halfHeight) nearCentre++
+        brightnesses.push(out.r + out.g + out.b)
+      }
+    }
+    // A uniform field puts well under 1% of stars in a 0.12*halfHeight
+    // centre disc; centre accumulation (the removed core-wanderer bug)
+    // would put a visible knot there. Mean radius must span the frame.
+    assert.ok(nearCentre / total < 0.02, `${nearCentre}/${total} idle targets near centre`)
+    assert.ok(radiusSum / total > 0.5 * halfHeight, `mean idle radius ${radiusSum / total}`)
+    // Varied brightness + twinkle: tiers span a wide range at one
+    // instant, and the same star changes brightness over time.
+    assert.ok(Math.max(...brightnesses) > Math.min(...brightnesses) * 3, 'idle brightness tiers too flat')
+    idleStarTarget(0.5, 0.3, 0, 0.42, 7, 0.5, 0, halfWidth, halfHeight, 14, out)
+    const early = out.b
+    idleStarTarget(0.5, 0.3, 0, 0.42, 7, 0.5, 6, halfWidth, halfHeight, 14, out)
+    assert.ok(Math.abs(out.b - early) > 0.02, `no twinkle: ${early} -> ${out.b}`)
+    // Reused out-object contract.
+    assert.equal(idleStarTarget(0, 0, 0, 0.5, 0, 0, 0, halfWidth, halfHeight, 14, out), out)
   })
 })
 

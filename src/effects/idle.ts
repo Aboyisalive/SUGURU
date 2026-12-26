@@ -9,8 +9,10 @@ import {
   depthBrightness,
   flowVelocity,
   idleLayerForIndex,
+  idleStarTarget,
   wrapToRange,
   type FlowVelocity,
+  type IdleStarTarget,
 } from './idleLayers'
 
 const Z_CENTRE = (IDLE_Z_MIN + IDLE_Z_MAX) / 2
@@ -34,6 +36,13 @@ const Z_HALF_RANGE = (IDLE_Z_MAX - IDLE_Z_MIN) / 2
  * drift away, and flow back in the same way when a technique starts
  * (the pool eases live positions toward each technique's targets).
  *
+ * Every particle renders at its own dispersed simulated position
+ * (idleStarTarget) — there is NO centre accumulation in idle. The
+ * earlier "core wanderers" knot at centre was removed: gathering to a
+ * central point is the fist-clasp state's job, not idle's. Idle is a
+ * sparse starfield: tiny hard-edged points (pool point style for the
+ * idle registry entry) with per-particle brightness tiers + twinkle.
+ *
  * Under reduced motion the simulation is parked: targets are the
  * static home field (no integration, constant brightness), and the
  * sim state is reset to home so motion resumes coherently if the
@@ -50,6 +59,8 @@ export class IdleEffect extends BaseTechniqueEffect {
   /** Per-particle constant drift bias: [bx, by] (normalized units/sec). */
   private readonly bias = new Float32Array(this.count * 2)
   private readonly flow: FlowVelocity = { u: 0, v: 0 }
+  /** Reused scratch for idleStarTarget — nothing allocated per frame. */
+  private readonly starTarget: IdleStarTarget = { x: 0, y: 0, z: 0, r: 0, g: 0, b: 0 }
   private seeded = false
   private pendingSync = false
   private simTime = 0
@@ -78,10 +89,7 @@ export class IdleEffect extends BaseTechniqueEffect {
       const def = IDLE_LAYERS[layer]
       const seed = this.seeds[i]
       const i4 = i * 4
-      // ~2.5% of particles (segment 3) are "core wanderers": they keep
-      // simulating with the field but render drawn to a small glowing
-      // knot at centre instead of their sim position (see update()).
-      this.segment[i] = seed < 0.025 ? 3 : layer
+      this.segment[i] = layer
       this.pattern[i4] = def.z + (seed - 0.5) * 2.5
       this.pattern[i4 + 1] = 0.7 + seed * 0.6
       this.pattern[i4 + 2] = seed * 40
@@ -140,7 +148,7 @@ export class IdleEffect extends BaseTechniqueEffect {
       this.pendingSync = false
     }
     this.simTime += dt
-    const { pool, pattern, seeds, segment, simPos, simVel, bias, flow } = this
+    const { pool, pattern, seeds, simPos, simVel, bias, flow, starTarget } = this
     const { halfWidth, halfHeight, cameraZ } = ctx
     const t = this.simTime
     for (let i = 0; i < pool.count; i++) {
@@ -177,39 +185,11 @@ export class IdleEffect extends BaseTechniqueEffect {
       simVel[i3 + 1] = vy
       simVel[i3 + 2] = vz
 
-      const ds = Math.max((cameraZ - z) / cameraZ, 0.35)
-      const twinkle = 0.5 + 0.5 * Math.sin(elapsed * (0.5 + seed * 0.8) + phase)
-      // Quiet field: deterministic brightness tiers (40% faint, 30%
-      // mid, 30% full) so the eye reads sparse drifting motes over
-      // near-black rather than a dense starfield.
-      const dimHash = (seed * 7.31) % 1
-      const dim = dimHash < 0.4 ? 0.28 : dimHash < 0.7 ? 0.55 : 1
-      const brightness =
-        (0.2 + 0.26 * twinkle) * depthBrightness(z, cameraZ) * (seed > 0.93 ? 1.4 : 1) * dim
+      // Dispersed star target at the particle's own position (no centre
+      // term): depth projection + brightness tiers + twinkle.
       const mix = pattern[i4 + 3]
-
-      let tx = nx * halfWidth * ds
-      let ty = ny * halfHeight * ds
-      let tz = z
-      let bright = brightness
-      if (segment[i] === 3) {
-        // Core wanderer: gentle orbit inside a small radius at centre.
-        const ang = t * 0.35 + seed * 80
-        const rad = 0.5 + ((seed * 5.17) % 1) * 0.9
-        tx = Math.cos(ang) * rad * 0.6
-        ty = Math.sin(ang) * rad * 0.45
-        tz = Math.sin(ang * 1.7) * 0.4
-        bright = 0.5
-      }
-      pool.setTarget(
-        i,
-        tx,
-        ty,
-        tz,
-        bright * (0.72 + 0.16 * mix),
-        bright * (0.84 - 0.09 * mix),
-        bright,
-      )
+      idleStarTarget(nx, ny, z, seed, phase, mix, elapsed, halfWidth, halfHeight, cameraZ, starTarget)
+      pool.setTarget(i, starTarget.x, starTarget.y, starTarget.z, starTarget.r, starTarget.g, starTarget.b)
     }
   }
 

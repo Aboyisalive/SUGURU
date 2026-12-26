@@ -58,6 +58,9 @@ export class Scene {
   private activeAge = 0
   /** Live (damped) glow strength, eased toward the active technique's target. */
   private glowStrength = TECHNIQUES.idle.glowStrength
+  /** Live (damped) point size/hardness, eased toward the active technique's registry values. */
+  private pointSize = TECHNIQUES.idle.pointSize
+  private hardEdge = TECHNIQUES.idle.hardEdge
 
   /** Getsuga slash path in world coords, fed to the active technique. */
   private slashPath: ReadonlyArray<{ x: number; y: number }> | null = null
@@ -188,6 +191,11 @@ export class Scene {
       // technique's target so brightness/size never pop on a switch.
       this.glowStrength = dampGlowStrength(this.glowStrength, TECHNIQUES[this.active.id].glowStrength, dt)
       this.pool.setGlowStrength(this.glowStrength)
+      // Point style (size + sprite hardness) damps the same way, so idle
+      // sharp stars ease into soft technique sprites and back — no pop.
+      this.pointSize = dampGlowStrength(this.pointSize, TECHNIQUES[this.active.id].pointSize, dt)
+      this.hardEdge = dampGlowStrength(this.hardEdge, TECHNIQUES[this.active.id].hardEdge, dt)
+      this.pool.setPointStyle(this.pointSize, this.hardEdge)
       // Idle ambience (nebula/shooting star/sway) fades down under a
       // technique so it never competes with the effect.
       const ambienceTarget = this.active.id === 'idle' ? 1 : 0.1
