@@ -15,6 +15,10 @@ export interface EffectContext {
   slashPath: ReadonlyArray<{ x: number; y: number }> | null
   /** Seconds since the current slash was triggered. */
   slashAge: number
+  /** prefers-reduced-motion: effects should go static/near-static. */
+  reducedMotion: boolean
+  /** Camera z position; layer depth scaling is (cameraZ - z) / cameraZ. */
+  cameraZ: number
 }
 
 /**

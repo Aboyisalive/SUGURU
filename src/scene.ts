@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { createTechniques, ParticlePool, type EffectContext, type ParticleEffect } from './effects'
 import { dampGlowStrength } from './effects/glow'
+import { AmbientBackdrop } from './effects/ambientBackdrop'
 import { TECHNIQUES } from './techniques/registry'
 import type { TechniqueId } from './techniques/types'
 
@@ -22,9 +23,35 @@ export class Scene {
   private readonly camera: THREE.PerspectiveCamera
   private readonly pool: ParticlePool
   private readonly techniques: Map<TechniqueId, ParticleEffect>
+  private readonly backdrop = new AmbientBackdrop()
   private readonly clock = new THREE.Clock()
   private raf = 0
   private elapsed = 0
+
+  private reducedMotion = false
+  private readonly reducedMotionQuery: MediaQueryList | null
+  private readonly onReducedMotionChange = (e: MediaQueryListEvent): void => {
+    this.reducedMotion = e.matches
+  }
+
+  /** Reused per-frame effect context — no allocation in the render loop. */
+  private readonly effectCtx: EffectContext = {
+    age: 0,
+    halfWidth: 1,
+    halfHeight: 1,
+    slashPath: null,
+    slashAge: 0,
+    reducedMotion: false,
+    cameraZ: CAMERA_Z,
+  }
+
+  /** Damped ambience level: 1 at idle, ~0.1 while a technique owns the pool. */
+  private ambienceLevel = 1
+  /** Parallax target (normalized -1..1) from hand position, else pointer. */
+  private parallaxTargetX = 0
+  private parallaxTargetY = 0
+  private parallaxX = 0
+  private parallaxY = 0
 
   private active: ParticleEffect
   private activeAge = 0
@@ -45,12 +72,23 @@ export class Scene {
 
     this.pool = new ParticlePool()
     this.threeScene.add(this.pool.points)
+    this.threeScene.add(this.backdrop.group)
     this.techniques = createTechniques(this.pool)
+
+    this.reducedMotionQuery = typeof window.matchMedia === 'function'
+      ? window.matchMedia('(prefers-reduced-motion: reduce)')
+      : null
+    this.reducedMotion = this.reducedMotionQuery?.matches ?? false
+    this.reducedMotionQuery?.addEventListener?.('change', this.onReducedMotionChange)
     this.active = this.techniques.get('idle')!
 
     this.resize()
     window.addEventListener('resize', this.resize)
   }
+
+  /** Half-extents of the view at z=0, kept current by resize(). */
+  private halfWidth = 1
+  private halfHeight = 1
 
   private resize = (): void => {
     const width = window.innerWidth
@@ -58,6 +96,8 @@ export class Scene {
     this.camera.aspect = width / height
     this.camera.updateProjectionMatrix()
     this.renderer.setSize(width, height)
+    this.halfHeight = Math.tan(THREE.MathUtils.degToRad(CAMERA_FOV / 2)) * CAMERA_Z
+    this.halfWidth = this.halfHeight * this.camera.aspect
   }
 
   get currentTechnique(): TechniqueId {
@@ -89,11 +129,23 @@ export class Scene {
    * mirrored webcam view. Returns a fresh array (gesture events are rare).
    */
   slashPathToWorld(points: ReadonlyArray<{ x: number; y: number }>): Array<{ x: number; y: number }> {
-    const { halfWidth, halfHeight } = this.viewHalfExtents()
     return points.map((p) => ({
-      x: (0.5 - p.x) * 2 * halfWidth,
-      y: (0.5 - p.y) * 2 * halfHeight,
+      x: (0.5 - p.x) * 2 * this.halfWidth,
+      y: (0.5 - p.y) * 2 * this.halfHeight,
     }))
+  }
+
+  /**
+   * Parallax target in normalized units (-1..1): hand position when a
+   * hand is tracked (fed from main), otherwise the pointer. The scene
+   * damps toward it and combines it with a gentle autonomous sway, so
+   * the camera drifts a little even with no input. Pure scalars — the
+   * caller can invoke this every frame without allocating.
+   */
+  setParallaxTarget(x: number, y: number): void {
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return
+    this.parallaxTargetX = Math.min(1, Math.max(-1, x))
+    this.parallaxTargetY = Math.min(1, Math.max(-1, y))
   }
 
   /** Starts the render loop. `tick(dt)` runs before each render. */
@@ -113,19 +165,27 @@ export class Scene {
         this.setTechnique('idle')
       }
 
-      const { halfWidth, halfHeight } = this.viewHalfExtents()
-      const ctx: EffectContext = {
-        age: this.activeAge,
-        halfWidth,
-        halfHeight,
-        slashPath: this.slashPath,
-        slashAge: this.slashAge,
-      }
+      const halfWidth = this.halfWidth
+      const halfHeight = this.halfHeight
+      const ctx = this.effectCtx
+      ctx.age = this.activeAge
+      ctx.halfWidth = halfWidth
+      ctx.halfHeight = halfHeight
+      ctx.slashPath = this.slashPath
+      ctx.slashAge = this.slashAge
+      ctx.reducedMotion = this.reducedMotion
+      ctx.cameraZ = CAMERA_Z
       this.active.update(dt, this.elapsed, ctx)
       // Per-technique glow: ease the live strength toward the active
       // technique's target so brightness/size never pop on a switch.
       this.glowStrength = dampGlowStrength(this.glowStrength, TECHNIQUES[this.active.id].glowStrength, dt)
       this.pool.setGlowStrength(this.glowStrength)
+      // Idle ambience (nebula/shooting star/sway) fades down under a
+      // technique so it never competes with the effect.
+      const ambienceTarget = this.active.id === 'idle' ? 1 : 0.1
+      this.ambienceLevel = dampGlowStrength(this.ambienceLevel, ambienceTarget, dt, 2.5)
+      this.backdrop.update(this.elapsed, halfWidth, halfHeight, CAMERA_Z, this.ambienceLevel, this.reducedMotion)
+      this.updateCamera(dt)
       const rate = this.active.id === 'idle' ? 1.6 : 4.5
       this.pool.update(dt, rate)
       this.renderer.render(this.threeScene, this.camera)
@@ -133,18 +193,40 @@ export class Scene {
     loop()
   }
 
+  /**
+   * Gentle camera life: a slow autonomous sway plus a damped offset
+   * toward the parallax target (hand, else pointer). Amplitude is
+   * small, scales down under a technique, and is zero under reduced
+   * motion (camera parked at the default position).
+   */
+  private updateCamera(dt: number): void {
+    const k = 1 - Math.exp(-dt * 2.2)
+    this.parallaxX += (this.parallaxTargetX - this.parallaxX) * k
+    this.parallaxY += (this.parallaxTargetY - this.parallaxY) * k
+    if (this.reducedMotion) {
+      this.camera.position.set(0, 0, CAMERA_Z)
+      this.camera.lookAt(0, 0, 0)
+      return
+    }
+    const swayAmp = 0.25 + 0.75 * this.ambienceLevel
+    const autoX = (Math.sin(this.elapsed * 0.11) * 0.22 + Math.sin(this.elapsed * 0.043 + 1.7) * 0.14) * swayAmp
+    const autoY = (Math.cos(this.elapsed * 0.09) * 0.16 + Math.sin(this.elapsed * 0.037 + 0.6) * 0.1) * swayAmp
+    this.camera.position.set(
+      autoX + this.parallaxX * 0.55 * swayAmp,
+      autoY + this.parallaxY * 0.38 * swayAmp,
+      CAMERA_Z,
+    )
+    this.camera.lookAt(0, 0, 0)
+  }
+
   dispose(): void {
     cancelAnimationFrame(this.raf)
     window.removeEventListener('resize', this.resize)
+    this.reducedMotionQuery?.removeEventListener?.('change', this.onReducedMotionChange)
     for (const effect of this.techniques.values()) effect.dispose()
     this.techniques.clear()
+    this.backdrop.dispose()
     this.pool.dispose()
     this.renderer.dispose()
-  }
-
-  /** Half-width/height of the view frustum at z=0, where effects live. */
-  private viewHalfExtents(): { halfWidth: number; halfHeight: number } {
-    const halfHeight = Math.tan(THREE.MathUtils.degToRad(CAMERA_FOV / 2)) * CAMERA_Z
-    return { halfHeight, halfWidth: halfHeight * this.camera.aspect }
   }
 }

@@ -11,6 +11,14 @@ import {
 } from '../src/gestures.ts'
 import { TECHNIQUES } from '../src/techniques/registry.ts'
 import { BASE_PARTICLE_SIZE, clampGlowStrength, dampGlowStrength, glowMaterialState } from '../src/effects/glow.ts'
+import {
+  SHOOTING_ACTIVE_SECONDS,
+  SHOOTING_PERIOD_SECONDS,
+  IDLE_LAYERS,
+  idleLayerForIndex,
+  shootingStarPose,
+  wrapToRange,
+} from '../src/effects/idleLayers.ts'
 
 /**
  * Synthetic-landmark tests for the gesture classifier. Hands are built
@@ -319,6 +327,55 @@ describe('per-technique glow', () => {
     // One frame at 60fps moves only a fraction of the gap (no pop).
     const oneFrame = dampGlowStrength(1, 4, 1 / 60)
     assert.ok(oneFrame > 1 && oneFrame < 1.3, `one frame moved to ${oneFrame}`)
+  })
+})
+
+describe('idle ambience math', () => {
+  it('three layers: far dim/slow/deep, near bright/fast/shallow, all used', () => {
+    assert.equal(IDLE_LAYERS.length, 3)
+    const [far, mid, near] = IDLE_LAYERS
+    assert.ok(far.z < mid.z && mid.z < near.z)
+    assert.ok(Math.abs(far.driftX) < Math.abs(mid.driftX) && Math.abs(mid.driftX) < Math.abs(near.driftX))
+    assert.ok(far.brightness < mid.brightness && mid.brightness < near.brightness)
+    const counts = [0, 0, 0]
+    for (let i = 0; i < 14000; i++) counts[idleLayerForIndex(i)]++
+    assert.ok(counts[0] > counts[1] && counts[1] > counts[2], `mix ${counts}`)
+    assert.equal(idleLayerForIndex(42), idleLayerForIndex(42)) // deterministic
+  })
+
+  it('wrapToRange keeps values in [-range, range] and is identity inside', () => {
+    assert.equal(wrapToRange(2, 10), 2)
+    assert.equal(wrapToRange(-9.5, 10), -9.5)
+    assert.equal(wrapToRange(10, 10), -10)
+    assert.equal(wrapToRange(25, 10), 5)
+    assert.equal(wrapToRange(-25, 10), -5)
+    assert.equal(wrapToRange(123, 0), 123) // degenerate range: unchanged
+    for (let v = -500; v <= 500; v += 0.37) {
+      const w = wrapToRange(v, 7)
+      assert.ok(w >= -7 && w < 7, `${v} -> ${w}`)
+    }
+  })
+
+  it('shooting star is active only in its window, fading in and out', () => {
+    const hw = 14
+    const hh = 8
+    const inactive = shootingStarPose(SHOOTING_ACTIVE_SECONDS + 1, hw, hh)
+    assert.equal(inactive.active, false)
+    assert.equal(inactive.intensity, 0)
+
+    const mid = shootingStarPose(SHOOTING_ACTIVE_SECONDS / 2, hw, hh)
+    assert.equal(mid.active, true)
+    assert.ok(mid.intensity > 0.95, `mid intensity ${mid.intensity}`)
+    assert.ok(Math.abs(Math.hypot(mid.dx, mid.dy) - 1) < 1e-9)
+
+    const late = shootingStarPose(SHOOTING_PERIOD_SECONDS + SHOOTING_ACTIVE_SECONDS * 0.9, hw, hh)
+    assert.equal(late.active, true)
+    assert.ok(late.intensity < mid.intensity) // fading out
+
+    // Reused out-object: same identity back, no allocation contract.
+    const scratch = { active: false, x: 0, y: 0, dx: 0, dy: 0, intensity: 0 }
+    assert.equal(shootingStarPose(0.2, hw, hh, scratch), scratch)
+    assert.equal(shootingStarPose(0, 0, hh, scratch).active, false) // bad extents
   })
 })
 

@@ -63,6 +63,14 @@ requireElement<HTMLButtonElement>('retry-button').addEventListener('click', () =
 const guideRows = [...document.querySelectorAll<HTMLElement>('#guide-panel [data-technique]')]
 
 const scene = new Scene(glCanvas)
+
+// Pointer fallback for camera parallax when no hand is tracked. The
+// tick below overrides this with the hand position while tracking.
+window.addEventListener('pointermove', (event) => {
+  const w = Math.max(window.innerWidth, 1)
+  const h = Math.max(window.innerHeight, 1)
+  scene.setParallaxTarget((event.clientX / w - 0.5) * 2, (0.5 - event.clientY / h) * 2)
+})
 const overlay = new LandmarkOverlay(landmarkCanvas)
 const tracker = new HandTracker()
 const detector = new GestureDetector()
@@ -131,6 +139,20 @@ scene.start(() => {
   const tracked = tracker.detect(video)
   const output = detector.update(tracked, now)
   overlay.draw(output.smoothedHands, video, true)
+
+  // Camera parallax follows the (mirrored) hand position while tracked;
+  // the pointermove listener above covers the no-hand case.
+  if (output.smoothedHands.length > 0) {
+    let avgX = 0
+    let avgY = 0
+    for (const hand of output.smoothedHands) {
+      avgX += hand[0].x
+      avgY += hand[0].y
+    }
+    avgX /= output.smoothedHands.length
+    avgY /= output.smoothedHands.length
+    scene.setParallaxTarget((0.5 - avgX) * 2, (0.5 - avgY) * 2)
+  }
 
   for (const event of output.events) {
     if (event.kind === 'purple') scene.setTechnique('purple')

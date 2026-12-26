@@ -3,7 +3,7 @@ import { BASE_PARTICLE_SIZE, glowMaterialState, type GlowMaterialState } from '.
 
 /** Soft round sprite so points look like glowing motes, not squares. */
 let sharedSprite: THREE.Texture | null = null
-function spriteTexture(): THREE.Texture {
+export function spriteTexture(): THREE.Texture {
   if (sharedSprite) return sharedSprite
   const size = 64
   const canvas = document.createElement('canvas')
