@@ -78,7 +78,10 @@ export class IdleEffect extends BaseTechniqueEffect {
       const def = IDLE_LAYERS[layer]
       const seed = this.seeds[i]
       const i4 = i * 4
-      this.segment[i] = layer
+      // ~2.5% of particles (segment 3) are "core wanderers": they keep
+      // simulating with the field but render drawn to a small glowing
+      // knot at centre instead of their sim position (see update()).
+      this.segment[i] = seed < 0.025 ? 3 : layer
       this.pattern[i4] = def.z + (seed - 0.5) * 2.5
       this.pattern[i4 + 1] = 0.7 + seed * 0.6
       this.pattern[i4 + 2] = seed * 40
@@ -137,7 +140,7 @@ export class IdleEffect extends BaseTechniqueEffect {
       this.pendingSync = false
     }
     this.simTime += dt
-    const { pool, pattern, seeds, simPos, simVel, bias, flow } = this
+    const { pool, pattern, seeds, segment, simPos, simVel, bias, flow } = this
     const { halfWidth, halfHeight, cameraZ } = ctx
     const t = this.simTime
     for (let i = 0; i < pool.count; i++) {
@@ -176,17 +179,35 @@ export class IdleEffect extends BaseTechniqueEffect {
 
       const ds = Math.max((cameraZ - z) / cameraZ, 0.35)
       const twinkle = 0.5 + 0.5 * Math.sin(elapsed * (0.5 + seed * 0.8) + phase)
+      // Quiet field: a deterministic half of the particles render at
+      // half brightness, so the eye reads sparse drifting motes over
+      // near-black rather than a dense starfield.
+      const dim = (seed * 7.31) % 1 < 0.5 ? 0.5 : 1
       const brightness =
-        (0.2 + 0.26 * twinkle) * depthBrightness(z, cameraZ) * (seed > 0.93 ? 1.4 : 1)
+        (0.2 + 0.26 * twinkle) * depthBrightness(z, cameraZ) * (seed > 0.93 ? 1.4 : 1) * dim
       const mix = pattern[i4 + 3]
+
+      let tx = nx * halfWidth * ds
+      let ty = ny * halfHeight * ds
+      let tz = z
+      let bright = brightness
+      if (segment[i] === 3) {
+        // Core wanderer: gentle orbit inside a small radius at centre.
+        const ang = t * 0.35 + seed * 80
+        const rad = 0.5 + ((seed * 5.17) % 1) * 0.9
+        tx = Math.cos(ang) * rad * 0.6
+        ty = Math.sin(ang) * rad * 0.45
+        tz = Math.sin(ang * 1.7) * 0.4
+        bright = 0.5
+      }
       pool.setTarget(
         i,
-        nx * halfWidth * ds,
-        ny * halfHeight * ds,
-        z,
-        brightness * (0.72 + 0.16 * mix),
-        brightness * (0.84 - 0.09 * mix),
-        brightness,
+        tx,
+        ty,
+        tz,
+        bright * (0.72 + 0.16 * mix),
+        bright * (0.84 - 0.09 * mix),
+        bright,
       )
     }
   }
