@@ -7,33 +7,29 @@
     <title>Suguru — gesture-controlled visualizer</title>
   </head>
   <body>
-    <!-- Mirrored webcam feed behind everything -->
-    <video id="camera-video" autoplay muted playsinline></video>
-
-    <!-- Three.js canvas (transparent, so the video shows through) -->
+    <!-- Main canvas: full-screen black, effects render here (not on hands) -->
     <canvas id="gl-canvas"></canvas>
 
-    <!-- Hand-landmark debug overlay -->
-    <canvas id="landmark-canvas"></canvas>
-
+    <!-- Technique HUD (original SAT0RU-style centred title, rebuilt) -->
     <header class="hud hud-top">
-      <div>
-        <h1>SUGURU</h1>
-        <p class="subtitle">gesture-controlled particle visualizer</p>
-      </div>
-      <div class="status-block">
-        <div id="gesture-label" class="gesture-label">—</div>
-        <div id="status-label" class="status-label">starting…</div>
-      </div>
+      <h1>SUGURU</h1>
+      <div id="technique-label" class="technique-label">Idle — Starfield</div>
+      <div id="status-label" class="status-label">starting…</div>
     </header>
 
-    <div class="hud hud-bottom">
-      <label class="toggle">
-        <input id="landmarks-toggle" type="checkbox" checked />
-        Show landmarks
-      </label>
+    <!-- Controls: kept off the webcam view -->
+    <div class="hud hud-bottom-left">
+      <button id="camera-toggle" type="button" aria-pressed="true">Hide camera</button>
       <span id="fps-label" class="fps-label"></span>
-      <span class="hint">Try: pinch · point · open palm</span>
+    </div>
+    <div class="hud hud-bottom-center">
+      <span class="hint">Right hand, one finger up: Blue · Left hand, one finger up: Red · Clasped hands: Blue+Red · Thumb–middle flick: Purple · Interlaced hands: Domain · Palms together: Shrine · Two fingers sideways + swing: Getsuga</span>
+    </div>
+
+    <!-- Webcam PiP, bottom-right corner. Only the feed + hand skeleton live here. -->
+    <div id="camera-dock">
+      <video id="camera-video" autoplay muted playsinline></video>
+      <canvas id="landmark-canvas"></canvas>
     </div>
 
     <!-- Shown when the camera or the tracker cannot start -->

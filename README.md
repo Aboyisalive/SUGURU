@@ -27,18 +27,32 @@ design and its own implementation throughout.
   and WASM files under `public/mediapipe/`) remain under their own
   respective licenses.
 
-## Gestures (placeholders)
+## Layout & techniques
 
-| Gesture     | Effect                                   |
-| ----------- | ---------------------------------------- |
-| Pinch       | Violet singularity collapsing inward     |
-| Point       | Coral orbital ring + spiral stream       |
-| Open palm   | Teal nova burst swelling from the palm   |
+The main screen is a full black canvas with a shared particle starfield at
+idle. A recognized hand sign morphs that same particle pool into a
+technique; releasing the sign returns it to the starfield. The webcam sits
+in a small PiP in the bottom-right corner with only the hand skeleton drawn
+over it (toggle with **Hide camera**, bottom-left).
 
-Adding a gesture/effect is two small steps: classify it in
-[`src/gestures.ts`](src/gestures.ts), then add an effect file under
-[`src/effects/`](src/effects/) implementing the shared `ParticleEffect`
-interface and register it in `src/effects/index.ts`.
+| Hand sign | Technique |
+| --- | --- |
+| Right hand, one finger up | Gojo **Blue** — orb pulling particles inward |
+| Left hand, one finger up | Gojo **Red** — burst pushing particles outward |
+| Hands clasped (right fist on open left hand, wrists together) | **Blue + Red** side by side (unmerged) |
+| Thumb touching middle fingertip, then flick apart | **Hollow Purple** — fires on the flick release, not the pose |
+| Interlaced hands, fingers up | Gojo **Domain Expansion** — full-canvas void |
+| Palms pressed together, fingertips up | Sukuna **Domain Expansion** — shrine silhouette |
+| One hand, two fingers horizontal, then swing | Ichigo **Getsuga Tenshō** — slash along the hand's path |
+| Naruto (Rasengan / Rasen Shuriken) | **Stubs** — effects exist, gestures disabled in config |
+
+Gesture detection is config-driven (`GESTURE_CONFIG` in
+[`src/gestures.ts`](src/gestures.ts)): each gesture is an entry with a
+matcher over extracted hand features plus hold/release debounce timing, so
+Blue/Red/Getsuga can't trigger each other. Adding a technique = add its
+effect file in [`src/effects/`](src/effects/) (shared
+`init`/`update(dt)`/`dispose` interface over the pooled particles),
+register it in `src/techniques/registry.ts`, and add a gesture config entry.
 
 ## Prerequisites
 
@@ -98,27 +112,39 @@ index.html            page shell, HUD, error panel
 src/
   main.ts             wiring: camera -> tracker -> gestures -> scene
   camera.ts           webcam setup + readable permission errors
-  tracking.ts         MediaPipe HandLandmarker wrapper (local WASM/model)
-  gestures.ts         pure gesture classification from landmarks
-  overlay.ts          toggleable landmark debug overlay
-  scene.ts            Three.js setup, render loop, gesture->effect routing
+  tracking.ts         MediaPipe HandLandmarker wrapper (hands + handedness)
+  gestures.ts         config-driven gesture detection (matchers, debounce,
+                      Purple flick + Getsuga swing state machines)
+  overlay.ts          hand skeleton drawn over the webcam PiP only
+  scene.ts            black-canvas Three.js scene, one shared particle pool,
+                      technique switching, one-shot lifetimes
+  techniques/
+    types.ts          technique ids
+    registry.ts       technique metadata (labels, characters, durations)
   effects/
-    types.ts          shared ParticleEffect interface + pooled base class
-    collapse.ts       pinch effect
-    orbit.ts          point effect
-    burst.ts          open-palm effect
-    index.ts          the effect pool (constructed once, reused)
+    pool.ts           THE shared 14k particle pool (idle starfield lives here)
+    types.ts          ParticleEffect interface: init / update(dt) / dispose
+    idle.ts           starfield idle behaviour
+    blue.ts red.ts blueRed.ts purple.ts
+    gojoDomain.ts sukunaDomain.ts getsuga.ts naruto.ts (stubs)
+    index.ts          builds all techniques over the one pool
 ```
 
-Particles are preallocated and pooled: effects are created once at startup
-and faded in/out by gesture, never created or destroyed per frame.
+Particles are preallocated and pooled: techniques morph the same pool
+between the idle starfield and each form, never creating/destroying
+particle systems per frame.
 
 ## Manual testing checklist
 
 Camera/tracking quality can't be verified headlessly — please check:
 
-- Camera permission prompt + mirrored feed behind the canvas
+- Camera permission prompt; feed appears only in the bottom-right PiP with
+  the skeleton over it, and **Hide camera** hides/shows it
 - Denied permission shows the error panel (and the retry button works)
-- Each gesture triggers its effect at the correct hand position
-- Landmark overlay alignment (toggle in the bottom-left)
+- Blue (right ☝) vs Red (left ☝) — if they come out swapped, flip
+  `SWAP_HANDEDNESS_LABELS` in `src/gestures.ts`
+- Clasped-hands tracking for Blue+Red, and the Purple thumb–middle flick
+  (fires on release speed — tune `SPECIAL_GESTURE_CONFIG` if too eager/lazy)
+- Sukuna shrine pose vs Gojo interlaced-hands domain disambiguation
+- Getsuga swing: two fingers sideways, held, then swung
 - Frame rate (shown bottom-left) on your machine

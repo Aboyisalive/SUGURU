@@ -1,13 +1,14 @@
 import './style.css'
 import { startCamera, stopCamera } from './camera'
-import { classifyGesture, type GestureName } from './gestures'
+import { GestureDetector } from './gestures'
 import { LandmarkOverlay } from './overlay'
 import { Scene } from './scene'
+import { techniqueLabel } from './techniques/registry'
 import { HandTracker } from './tracking'
 
 /**
  * Wiring only: camera -> tracker -> gestures -> scene, plus HUD updates.
- * All real logic lives in the modules imported above.
+ * Stage A: layout + idle starfield + PiP skeleton (techniques next).
  */
 
 function requireElement<T extends HTMLElement>(id: string): T {
@@ -19,10 +20,11 @@ function requireElement<T extends HTMLElement>(id: string): T {
 const video = requireElement<HTMLVideoElement>('camera-video')
 const glCanvas = requireElement<HTMLCanvasElement>('gl-canvas')
 const landmarkCanvas = requireElement<HTMLCanvasElement>('landmark-canvas')
-const gestureLabel = requireElement<HTMLElement>('gesture-label')
+const techniqueLabelEl = requireElement<HTMLElement>('technique-label')
 const statusLabel = requireElement<HTMLElement>('status-label')
 const fpsLabel = requireElement<HTMLElement>('fps-label')
-const landmarksToggle = requireElement<HTMLInputElement>('landmarks-toggle')
+const cameraDock = requireElement<HTMLElement>('camera-dock')
+const cameraToggle = requireElement<HTMLButtonElement>('camera-toggle')
 const errorPanel = requireElement<HTMLElement>('error-panel')
 const errorTitle = requireElement<HTMLElement>('error-title')
 const errorMessage = requireElement<HTMLElement>('error-message')
@@ -33,8 +35,9 @@ requireElement<HTMLButtonElement>('retry-button').addEventListener('click', () =
 const scene = new Scene(glCanvas)
 const overlay = new LandmarkOverlay(landmarkCanvas)
 const tracker = new HandTracker()
+const detector = new GestureDetector()
+let shownTechnique = scene.currentTechnique
 
-let lastGesture: GestureName = 'none'
 let lastVideoTime = -1
 let frames = 0
 let fpsWindowStart = performance.now()
@@ -50,30 +53,34 @@ function showError(title: string, message: string): void {
   errorPanel.hidden = false
 }
 
-// The render loop drives detection: run the tracker once per *new* video
-// frame, classify, push the result into the scene, then redraw the overlay.
 scene.start(() => {
   frames++
   const now = performance.now()
   if (now - fpsWindowStart >= 500) {
-    const fps = Math.round((frames * 1000) / (now - fpsWindowStart))
-    fpsLabel.textContent = `${fps} fps`
+    fpsLabel.textContent = `${Math.round((frames * 1000) / (now - fpsWindowStart))} fps`
     frames = 0
     fpsWindowStart = now
   }
 
   if (!tracker.ready || video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) return
-  if (video.currentTime === lastVideoTime) return // no new frame yet
+  if (video.currentTime === lastVideoTime) return
   lastVideoTime = video.currentTime
 
-  const hands = tracker.detect(video)
-  const result = classifyGesture(hands)
-  scene.setGesture(result)
-  overlay.draw(hands, video, landmarksToggle.checked)
+  const tracked = tracker.detect(video)
+  overlay.draw(tracked.hands, video, true)
 
-  if (result.name !== lastGesture) {
-    lastGesture = result.name
-    gestureLabel.textContent = result.name === 'none' ? '—' : result.name.replace('-', ' ')
+  const output = detector.update(tracked, now)
+  for (const event of output.events) {
+    if (event.kind === 'purple') scene.setTechnique('purple')
+    else if (event.kind === 'getsuga') {
+      scene.setTechnique('getsuga', scene.slashPathToWorld(event.path))
+    }
+  }
+  scene.setTechnique(output.technique)
+
+  if (scene.currentTechnique !== shownTechnique) {
+    shownTechnique = scene.currentTechnique
+    techniqueLabelEl.textContent = techniqueLabel(shownTechnique)
   }
 })
 
@@ -99,11 +106,15 @@ async function bootstrap(): Promise<void> {
     return
   }
 
-  setStatus('tracking — show a gesture')
+  setStatus('tracking — show a hand sign')
 }
 
-landmarksToggle.addEventListener('change', () => {
-  if (!landmarksToggle.checked) overlay.clear()
+cameraToggle.addEventListener('click', () => {
+  const hiding = !cameraDock.hidden
+  cameraDock.hidden = hiding
+  cameraToggle.textContent = hiding ? 'Show camera' : 'Hide camera'
+  cameraToggle.setAttribute('aria-pressed', String(!hiding))
+  if (hiding) overlay.clear()
 })
 
 window.addEventListener('beforeunload', () => {

@@ -1,44 +1,49 @@
 import * as THREE from 'three'
-import { createEffects, type EffectId, type ParticleEffect } from './effects'
-import type { GestureResult } from './gestures'
+import { createTechniques, ParticlePool, type EffectContext, type ParticleEffect } from './effects'
+import { TECHNIQUES } from './techniques/registry'
+import type { TechniqueId } from './techniques/types'
 
 const CAMERA_Z = 14
 const CAMERA_FOV = 58
 
 /**
- * Three.js setup + render loop.
+ * Three.js scene on a full black canvas.
  *
- * The renderer is transparent (video shows through) and owns a fixed pool
- * of particle effects created once via createEffects(). Each frame the
- * caller-supplied `tick` runs first (camera/tracking/gesture work happens
- * there), then effects are updated and the scene rendered.
+ * Owns the single shared ParticlePool + technique effects. The active
+ * technique writes pool targets each frame; the pool eases the rendered
+ * particles toward them, so techniques morph out of (and back into) the
+ * idle starfield. The caller-supplied `tick` runs before each render
+ * (camera/tracking/gesture work happens there).
  */
 export class Scene {
   private readonly renderer: THREE.WebGLRenderer
   private readonly threeScene = new THREE.Scene()
   private readonly camera: THREE.PerspectiveCamera
-  private readonly effects = new Map<EffectId, ParticleEffect>()
+  private readonly pool: ParticlePool
+  private readonly techniques: Map<TechniqueId, ParticleEffect>
   private readonly clock = new THREE.Clock()
   private raf = 0
   private elapsed = 0
 
-  /** World-space anchor the active effect is centred on (eased toward target). */
-  private readonly anchorTarget = new THREE.Vector3()
-  private readonly anchorCurrent = new THREE.Vector3()
-  private hasAnchorTarget = false
+  private active: ParticleEffect
+  private activeAge = 0
+
+  /** Getsuga slash path in world coords, fed to the active technique. */
+  private slashPath: ReadonlyArray<{ x: number; y: number }> | null = null
+  private slashAge = 0
 
   constructor(canvas: HTMLCanvasElement) {
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true })
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false })
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
-    this.renderer.setClearColor(0x000000, 0)
+    this.renderer.setClearColor(0x000000, 1) // full black canvas
 
     this.camera = new THREE.PerspectiveCamera(CAMERA_FOV, 1, 0.1, 100)
     this.camera.position.z = CAMERA_Z
 
-    for (const effect of createEffects()) {
-      this.effects.set(effect.id, effect)
-      this.threeScene.add(effect.points)
-    }
+    this.pool = new ParticlePool()
+    this.threeScene.add(this.pool.points)
+    this.techniques = createTechniques(this.pool)
+    this.active = this.techniques.get('idle')!
 
     this.resize()
     window.addEventListener('resize', this.resize)
@@ -52,28 +57,40 @@ export class Scene {
     this.renderer.setSize(width, height)
   }
 
-  /**
-   * Points the scene at a new gesture result: activates the matching
-   * effect (all others fade out) and sets where it should anchor.
-   * `result.anchor` is in normalized camera coordinates; the video is
-   * displayed mirrored, so x is flipped when mapping to world space.
-   */
-  setGesture(result: GestureResult): void {
-    for (const effect of this.effects.values()) {
-      effect.setActive(effect.id === result.name)
-    }
-    if (result.name === 'none') return
+  get currentTechnique(): TechniqueId {
+    return this.active.id
+  }
 
-    const { halfWidth, halfHeight } = this.viewHalfExtents()
-    this.anchorTarget.set(
-      (0.5 - result.anchor.x) * 2 * halfWidth,
-      (0.5 - result.anchor.y) * 2 * halfHeight,
-      0,
-    )
-    if (!this.hasAnchorTarget) {
-      this.anchorCurrent.copy(this.anchorTarget)
-      this.hasAnchorTarget = true
+  /**
+   * Switches to a technique (no-op if already active, unless a new slash
+   * path is supplied for Getsuga). Unknown ids fall back to idle.
+   */
+  setTechnique(id: TechniqueId, slashPath?: ReadonlyArray<{ x: number; y: number }>): void {
+    if (slashPath) {
+      this.slashPath = slashPath
+      this.slashAge = 0
     }
+    if (id === this.active.id && !slashPath) return
+    const next = this.techniques.get(id) ?? this.techniques.get('idle')!
+    if (next !== this.active) {
+      this.active = next
+      this.activeAge = 0
+      next.init(this.pool)
+      if (id !== 'getsuga') this.slashPath = null
+    }
+  }
+
+  /**
+   * Maps a normalized camera-space path (e.g. tracked fingertip motion)
+   * into world coordinates on the z=0 plane, mirroring x to match the
+   * mirrored webcam view. Returns a fresh array (gesture events are rare).
+   */
+  slashPathToWorld(points: ReadonlyArray<{ x: number; y: number }>): Array<{ x: number; y: number }> {
+    const { halfWidth, halfHeight } = this.viewHalfExtents()
+    return points.map((p) => ({
+      x: (0.5 - p.x) * 2 * halfWidth,
+      y: (0.5 - p.y) * 2 * halfHeight,
+    }))
   }
 
   /** Starts the render loop. `tick(dt)` runs before each render. */
@@ -83,13 +100,27 @@ export class Scene {
       this.raf = requestAnimationFrame(loop)
       const dt = Math.min(this.clock.getDelta(), 0.05)
       this.elapsed += dt
+      this.activeAge += dt
+      this.slashAge += dt
       tick?.(dt)
 
-      // Ease the anchor toward the hand so effects glide instead of jump.
-      this.anchorCurrent.lerp(this.anchorTarget, Math.min(1, dt * 10))
-      for (const effect of this.effects.values()) {
-        effect.update(dt, this.elapsed, this.anchorCurrent)
+      // One-shot techniques (Purple, Getsuga) return to idle on their own.
+      const duration = TECHNIQUES[this.active.id].durationSeconds
+      if (duration !== undefined && this.activeAge >= duration) {
+        this.setTechnique('idle')
       }
+
+      const { halfWidth, halfHeight } = this.viewHalfExtents()
+      const ctx: EffectContext = {
+        age: this.activeAge,
+        halfWidth,
+        halfHeight,
+        slashPath: this.slashPath,
+        slashAge: this.slashAge,
+      }
+      this.active.update(dt, this.elapsed, ctx)
+      const rate = this.active.id === 'idle' ? 1.6 : 4.5
+      this.pool.update(dt, rate)
       this.renderer.render(this.threeScene, this.camera)
     }
     loop()
@@ -98,8 +129,9 @@ export class Scene {
   dispose(): void {
     cancelAnimationFrame(this.raf)
     window.removeEventListener('resize', this.resize)
-    for (const effect of this.effects.values()) effect.dispose()
-    this.effects.clear()
+    for (const effect of this.techniques.values()) effect.dispose()
+    this.techniques.clear()
+    this.pool.dispose()
     this.renderer.dispose()
   }
 

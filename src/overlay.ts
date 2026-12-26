@@ -11,11 +11,12 @@ const CONNECTIONS: ReadonlyArray<readonly [number, number]> = [
 ]
 
 /**
- * Debug overlay: draws the hand skeleton on a full-screen 2D canvas.
+ * Draws the hand skeleton over the webcam PiP (and nothing else).
  *
  * The <video> uses object-fit: cover and is CSS-mirrored, so landmark
  * coordinates are mapped through the same cover crop and flipped on x to
- * line up with the displayed (mirrored) feed.
+ * line up with the displayed (mirrored) feed. Sizes follow the canvas's
+ * own box, so it tracks the PiP dock (including when hidden).
  */
 export class LandmarkOverlay {
   private readonly ctx: CanvasRenderingContext2D
@@ -27,8 +28,9 @@ export class LandmarkOverlay {
   draw(hands: readonly (readonly LandmarkPoint[])[], video: HTMLVideoElement, enabled: boolean): void {
     const { ctx, canvas } = this
     const dpr = Math.min(window.devicePixelRatio, 2)
-    const cssWidth = window.innerWidth
-    const cssHeight = window.innerHeight
+    const cssWidth = canvas.clientWidth
+    const cssHeight = canvas.clientHeight
+    if (cssWidth === 0 || cssHeight === 0) return // PiP hidden
 
     if (canvas.width !== Math.round(cssWidth * dpr) || canvas.height !== Math.round(cssHeight * dpr)) {
       canvas.width = Math.round(cssWidth * dpr)

@@ -7,6 +7,17 @@ export interface LandmarkPoint {
   z: number
 }
 
+/** MediaPipe's handedness label for a hand ('Left' / 'Right' / unknown). */
+export type Handedness = 'Left' | 'Right' | 'Unknown'
+
+/** Everything the tracker reports for one video frame. */
+export interface TrackedHands {
+  /** One 21-point landmark array per detected hand. */
+  hands: LandmarkPoint[][]
+  /** Parallel to `hands`: handedness label per hand. */
+  handedness: Handedness[]
+}
+
 /**
  * Thin wrapper around MediaPipe's HandLandmarker (tasks-vision build).
  *
@@ -49,17 +60,24 @@ export class HandTracker {
    * Timestamps handed to MediaPipe must strictly increase, so repeated
    * calls within the same millisecond are nudged forward.
    */
-  detect(video: HTMLVideoElement): LandmarkPoint[][] {
+  detect(video: HTMLVideoElement): TrackedHands {
     if (!this.landmarker) throw new Error('HandTracker used before init()')
     if (video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA || video.videoWidth === 0) {
-      return []
+      return { hands: [], handedness: [] }
     }
     let timestamp = performance.now()
     if (timestamp <= this.lastTimestamp) timestamp = this.lastTimestamp + 1
     this.lastTimestamp = timestamp
 
     const result = this.landmarker.detectForVideo(video, timestamp)
-    return result.landmarks.map((hand) => hand.map((p) => ({ x: p.x, y: p.y, z: p.z })))
+    const handedness = (result.handednesses ?? []).map((categories): Handedness => {
+      const name = categories?.[0]?.categoryName
+      return name === 'Left' || name === 'Right' ? name : 'Unknown'
+    })
+    return {
+      hands: result.landmarks.map((hand) => hand.map((p) => ({ x: p.x, y: p.y, z: p.z }))),
+      handedness,
+    }
   }
 
   dispose(): void {
