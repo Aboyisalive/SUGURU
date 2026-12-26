@@ -371,20 +371,48 @@ describe('matchers', () => {
     assert.equal(config('gojo-domain').matcher({ hands: [sword] }), false)
   })
 
-  it('Gojo Void: ring+pinky must be curled (crossed + ring up fails)', () => {
+  it('Gojo Void: at most one of ring/pinky up (occlusion); both up still rejects', () => {
     const ringUp = extractFeature(
       makeHand({ extended: [true, true, true, false], crossTips: true }),
       'Right',
       0,
     )!
-    assert.equal(ringUp.indexMiddleCrossed, true) // geometry crossed...
-    assert.equal(config('gojo-domain').matcher({ hands: [ringUp] }), false) // ...pose rejected
+    assert.equal(ringUp.indexMiddleCrossed, true)
+    assert.equal(config('gojo-domain').matcher({ hands: [ringUp] }), true) // one up tolerated
+    const pinkyUp = extractFeature(
+      makeHand({ extended: [true, true, false, true], crossTips: true }),
+      'Left',
+      0,
+    )!
+    assert.equal(pinkyUp.indexMiddleCrossed, true)
+    assert.equal(config('gojo-domain').matcher({ hands: [pinkyUp] }), true)
+    const bothUp = extractFeature(
+      makeHand({ extended: [true, true, true, true], crossTips: true }),
+      'Right',
+      0,
+    )!
+    assert.equal(bothUp.indexMiddleCrossed, true) // geometry crossed...
+    assert.equal(config('gojo-domain').matcher({ hands: [bothUp] }), false) // ...open hand rejected
     const middleDown = extractFeature(
       makeHand({ extended: [true, false, false, false], crossTips: true }),
       'Right',
       0,
     )!
     assert.equal(config('gojo-domain').matcher({ hands: [middleDown] }), false)
+  })
+
+  it('Gojo Void: a barely-crossed pair passes the relaxed margin, parallel still fails', () => {
+    // Index tip nudged just past the middle tip along the knuckle axis:
+    // tipGap ~0.017 palm units — past the halved margin, inside the old one.
+    const barely = parallelTwo()
+    barely[8] = { x: barely[8].x + 0.072, y: barely[8].y, z: 0 }
+    const f = extractFeature(barely, 'Right', 0)!
+    assert.equal(f.indexMiddleCrossed, true)
+    assert.equal(config('gojo-domain').matcher({ hands: [f] }), true)
+    // Uncrossed parallel pair: tipGap stays negative, no fire.
+    const parallel = extractFeature(parallelTwo(), 'Right', 0)!
+    assert.equal(parallel.indexMiddleCrossed, false)
+    assert.equal(config('gojo-domain').matcher({ hands: [parallel] }), false)
   })
 
   it('Naruto/Bankai placeholders stay disabled and never match', () => {

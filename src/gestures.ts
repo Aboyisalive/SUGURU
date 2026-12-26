@@ -191,8 +191,14 @@ export function indexMiddleCrossed(hand: readonly LandmarkPoint[]): boolean {
   const tipGap = along(hand[INDEX_TIP], hand[MIDDLE_TIP])
   const palmLength = Math.max(dist(hand[WRIST], hand[MIDDLE_MCP]), 1e-6)
   // Margin past the crossing point, in both knuckle-spacing and palm
-  // units, so near-parallel fingers with landmark jitter don't trip it.
-  return tipGap > Math.max(knuckleGap * 0.3, palmLength * 0.1)
+  // units, so near-parallel fingers with landmark jitter don't trip
+  // it. Halved from the original (0.3 / 0.1) after camera feedback
+  // that a real crossed sign did not read: a genuinely crossed pair
+  // inverts the tip order by roughly a knuckle spacing, so even this
+  // smaller margin (still > jitter) separates crossed from parallel,
+  // whose tipGap is about -knuckleGap. Unverified on a real camera —
+  // do not read this as tuned blind.
+  return tipGap > Math.max(knuckleGap * 0.15, palmLength * 0.05)
 }
 
 export function extractFeature(
@@ -353,10 +359,12 @@ const matchers: Record<string, Matcher> = {
   // Gojo domain, primary: ONE hand, index+middle extended and crossed,
   // ring+pinky curled (the faithful Void sign). Either hand — the
   // crossing test is hand-local, so mirroring/handedness don't matter.
+  // Modest relaxation for camera occlusion: at most ONE of ring/pinky
+  // may read extended; both extended is an open hand, not the sign.
   // Alternative (kept): two hands with interlaced, fingers-up tips.
   'gojo-domain': (ctx) => {
     const crossed = ctx.hands.some(
-      (h) => h.extended[0] && h.extended[1] && !h.extended[2] && !h.extended[3] && h.indexMiddleCrossed,
+      (h) => h.extended[0] && h.extended[1] && !(h.extended[2] && h.extended[3]) && h.indexMiddleCrossed,
     )
     if (crossed) return true
     const up = fullFingersUpPairs(ctx)
