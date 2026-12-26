@@ -1,0 +1,34 @@
+{
+  "name": "suguru",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Browser-based gesture-controlled particle visualizer (MediaPipe hand tracking + Three.js). A clean rebuild inspired by SAT0RU.",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "fetch:mediapipe": "node scripts/fetch-mediapipe.mjs"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Aboyisalive/SUGURU.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "bugs": {
+    "url": "https://github.com/Aboyisalive/SUGURU/issues"
+  },
+  "homepage": "https://github.com/Aboyisalive/SUGURU#readme",
+  "dependencies": {
+    "@mediapipe/tasks-vision": "^1.5.0",
+    "three": "^0.188.0"
+  },
+  "devDependencies": {
+    "@types/three": "^0.188.0",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6"
+  }
+}
