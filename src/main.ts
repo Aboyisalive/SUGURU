@@ -64,6 +64,19 @@ const guideRows = [...document.querySelectorAll<HTMLElement>('#guide-panel [data
 
 const scene = new Scene(glCanvas)
 
+// Dev/screenshot hook: with ?fx=1 the scene is exposed on window so
+// headless captures can force technique states without a camera, and
+// ?technique=<id> picks the starting one. Inert in normal use.
+const fxParams = new URLSearchParams(window.location.search)
+interface FxWindow {
+  __suguru?: { scene: Scene }
+}
+if (fxParams.has('fx')) {
+  ;(window as unknown as FxWindow).__suguru = { scene }
+  const forced = fxParams.get('technique')
+  if (forced && forced in TECHNIQUES) scene.setTechnique(forced as TechniqueId)
+}
+
 // Pointer fallback for camera parallax when no hand is tracked. The
 // tick below overrides this with the hand position while tracking.
 window.addEventListener('pointermove', (event) => {
