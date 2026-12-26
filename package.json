@@ -9,6 +9,7 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
+    "test": "node --test tests/gestures.test.ts",
     "fetch:mediapipe": "node scripts/fetch-mediapipe.mjs"
   },
   "repository": {

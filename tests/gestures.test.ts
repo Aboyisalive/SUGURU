@@ -1,0 +1,350 @@
+import assert from 'node:assert/strict'
+import { describe, it } from 'node:test'
+import {
+  GESTURE_CONFIG,
+  GestureDetector,
+  applyExtensionHysteresis,
+  emaLandmarks,
+  extractFeature,
+  hysteresisFlag,
+} from '../src/gestures.ts'
+
+/**
+ * Synthetic-landmark tests for the gesture classifier. Hands are built
+ * from the MediaPipe 21-point layout (see src/gestures.ts) with generous
+ * margins around every threshold, so a failure means the classifier
+ * logic moved — not that a coordinate drifted.
+ */
+
+interface Pt {
+  x: number
+  y: number
+  z: number
+}
+
+const MCP_OFFSETS: ReadonlyArray<readonly [number, number]> = [
+  [-0.055, -0.2], // index
+  [0, -0.22], // middle
+  [0.055, -0.2], // ring
+  [0.105, -0.17], // pinky
+]
+// Towards-palm offset x for curled (folded) fingertips.
+const CURL_X = [0.03, 0, -0.03, -0.04]
+const FINGER_BASES = [5, 9, 13, 17]
+
+interface HandOptions {
+  wrist?: readonly [number, number]
+  extended?: readonly [boolean, boolean, boolean, boolean]
+  sideways?: readonly [boolean, boolean, boolean, boolean]
+  thumbTip?: readonly [number, number]
+  thumbExtended?: boolean
+}
+
+function makeHand(opts: HandOptions = {}): Pt[] {
+  const [wx, wy] = opts.wrist ?? [0.4, 0.75]
+  const extended = opts.extended ?? [true, true, true, true]
+  const sideways = opts.sideways ?? [false, false, false, false]
+  const pts: Pt[] = Array.from({ length: 21 }, () => ({ x: 0, y: 0, z: 0 }))
+  const at = (i: number, x: number, y: number): void => {
+    pts[i] = { x, y, z: 0 }
+  }
+  at(0, wx, wy)
+  // Thumb: joint 2 is what the extension ratio measures against.
+  at(1, wx + 0.045, wy - 0.045)
+  at(2, wx + 0.07, wy - 0.085)
+  at(3, wx + 0.05, wy - 0.105)
+  if (opts.thumbTip) at(4, opts.thumbTip[0], opts.thumbTip[1])
+  else if (opts.thumbExtended) at(4, wx + 0.19, wy - 0.13)
+  else at(4, wx + 0.015, wy - 0.095)
+
+  for (let f = 0; f < 4; f++) {
+    const [ox, oy] = MCP_OFFSETS[f]
+    const mx = wx + ox
+    const my = wy + oy
+    const base = FINGER_BASES[f]
+    at(base, mx, my)
+    if (sideways[f]) {
+      at(base + 1, mx + 0.085, my)
+      at(base + 2, mx + 0.15, my)
+      at(base + 3, mx + 0.21, my)
+    } else if (extended[f]) {
+      at(base + 1, mx, my - 0.085)
+      at(base + 2, mx, my - 0.155)
+      at(base + 3, mx, my - 0.215)
+    } else {
+      at(base + 1, mx, my - 0.05)
+      at(base + 2, mx + CURL_X[f] * 0.6, my - 0.005)
+      at(base + 3, mx + CURL_X[f], my + 0.055)
+    }
+  }
+  return pts
+}
+
+type Handedness = 'Left' | 'Right' | 'Unknown'
+
+function tracked(hands: Pt[][], handedness: Handedness[]) {
+  return { hands, handedness }
+}
+
+const indexUp = (wrist: readonly [number, number] = [0.4, 0.75]) =>
+  makeHand({ wrist, extended: [true, false, false, false] })
+const openUp = (wrist: readonly [number, number]) => makeHand({ wrist })
+const fist = (wrist: readonly [number, number]) =>
+  makeHand({ wrist, extended: [false, false, false, false] })
+
+function config(id: string) {
+  const c = GESTURE_CONFIG.find((g) => g.id === id)
+  assert.ok(c, `missing gesture config for ${id}`)
+  return c
+}
+
+describe('extractFeature', () => {
+  it('reads an open hand as four extended, fingers-up fingers', () => {
+    const f = extractFeature(openUp([0.4, 0.75]), 'Right', 0)
+    assert.ok(f)
+    assert.deepEqual([...f.extended], [true, true, true, true])
+    assert.equal(f.extendedCount, 4)
+    assert.equal(f.fingersUp, true)
+  })
+
+  it('reads a fist as zero extended fingers', () => {
+    const f = extractFeature(fist([0.4, 0.75]), 'Left', 0)
+    assert.ok(f)
+    assert.equal(f.extendedCount, 0)
+  })
+
+  it('reads a single raised index finger pointing up', () => {
+    const f = extractFeature(indexUp(), 'Right', 0)
+    assert.ok(f)
+    assert.deepEqual([...f.extended], [true, false, false, false])
+    assert.equal(f.indexUp, true)
+  })
+
+  it('reads two sideways fingers as the sword posture', () => {
+    const hand = makeHand({ extended: [true, true, false, false], sideways: [true, true, false, false] })
+    const f = extractFeature(hand, 'Right', 0)
+    assert.ok(f)
+    assert.equal(f.twoFingersHorizontal, true)
+  })
+
+  it('rejects short landmark arrays', () => {
+    assert.equal(extractFeature(makeHand().slice(0, 10), 'Right', 0), null)
+  })
+})
+
+describe('matchers', () => {
+  it('Blue needs a right index-up, Red a left one', () => {
+    const right = { hands: [extractFeature(indexUp(), 'Right', 0)!] }
+    const left = { hands: [extractFeature(indexUp(), 'Left', 0)!] }
+    assert.equal(config('blue').matcher(right), true)
+    assert.equal(config('blue').matcher(left), false)
+    assert.equal(config('red').matcher(left), true)
+    assert.equal(config('red').matcher(right), false)
+  })
+
+  it('Blue+Red clasp is a right fist on an open left hand, wrists close', () => {
+    const clasp = {
+      hands: [
+        extractFeature(fist([0.42, 0.6]), 'Right', 0)!,
+        extractFeature(openUp([0.5, 0.65]), 'Left', 1)!,
+      ],
+    }
+    assert.equal(config('blue-red').matcher(clasp), true)
+    const apart = {
+      hands: [
+        extractFeature(fist([0.2, 0.6]), 'Right', 0)!,
+        extractFeature(openUp([0.7, 0.65]), 'Left', 1)!,
+      ],
+    }
+    assert.equal(config('blue-red').matcher(apart), false)
+  })
+
+  it('Sukuna domain: grouped fingertips; Gojo domain: interleaved', () => {
+    const grouped = {
+      hands: [
+        extractFeature(openUp([0.3, 0.72]), 'Unknown', 0)!,
+        extractFeature(openUp([0.5, 0.72]), 'Unknown', 1)!,
+      ],
+    }
+    assert.equal(config('sukuna-domain').matcher(grouped), true)
+    assert.equal(config('gojo-domain').matcher(grouped), false)
+
+    const interleaved = {
+      hands: [
+        extractFeature(openUp([0.38, 0.72]), 'Unknown', 0)!,
+        extractFeature(openUp([0.47, 0.72]), 'Unknown', 1)!,
+      ],
+    }
+    assert.equal(config('gojo-domain').matcher(interleaved), true)
+    assert.equal(config('sukuna-domain').matcher(interleaved), false)
+  })
+
+  it('Naruto/Bankai placeholders stay disabled and never match', () => {
+    const ctx = { hands: [extractFeature(openUp([0.4, 0.75]), 'Right', 0)!] }
+    for (const id of ['bankai', 'rasengan', 'rasen-shuriken']) {
+      assert.equal(config(id).enabled, false, id)
+      assert.equal(config(id).matcher(ctx), false, id)
+    }
+  })
+
+  it('hold times: domains 400ms, blue-red 300ms, blue/red 250ms', () => {
+    assert.equal(config('sukuna-domain').holdMs, 400)
+    assert.equal(config('gojo-domain').holdMs, 400)
+    assert.equal(config('blue-red').holdMs, 300)
+    assert.equal(config('blue').holdMs, 250)
+    assert.equal(config('red').holdMs, 250)
+  })
+})
+
+describe('hysteresis + smoothing primitives', () => {
+  it('sticks in the enter/exit band, switches outside it', () => {
+    assert.equal(hysteresisFlag(false, 1.12), false)
+    assert.equal(hysteresisFlag(true, 1.12), true)
+    assert.equal(hysteresisFlag(false, 1.3), true)
+    assert.equal(hysteresisFlag(true, 1.0), false)
+  })
+
+  it('applies hysteresis per finger', () => {
+    assert.deepEqual(
+      applyExtensionHysteresis([true, false, true, false], [1.12, 1.12, 0.9, 1.3]),
+      [true, false, false, true],
+    )
+    assert.deepEqual(applyExtensionHysteresis(null, [1.3, 0.5, 1.3, 0.5]), [true, false, true, false])
+  })
+
+  it('EMA moves halfway to the next sample at alpha 0.5', () => {
+    const prev = makeHand()
+    const next = makeHand({ wrist: [0.6, 0.75] })
+    const smoothed = emaLandmarks(prev, next, 0.5)
+    assert.ok(Math.abs(smoothed[0].x - 0.5) < 1e-9)
+  })
+})
+
+describe('GestureDetector', () => {
+  it('activates Blue only after a 250ms hold, reporting progress', () => {
+    const d = new GestureDetector()
+    const frame = () => tracked([indexUp()], ['Right'])
+
+    let out = d.update(frame(), 0)
+    assert.equal(out.technique, 'idle')
+    assert.equal(out.matched, 'blue')
+    assert.equal(out.candidate?.progress, 0)
+    assert.equal(out.candidate?.requiredHoldMs, 250)
+
+    out = d.update(frame(), 125)
+    assert.equal(out.technique, 'idle')
+    assert.equal(out.candidate?.progress, 0.5)
+
+    out = d.update(frame(), 249)
+    assert.equal(out.technique, 'idle')
+
+    out = d.update(frame(), 250)
+    assert.equal(out.technique, 'blue')
+    assert.equal(out.candidate, null)
+    assert.deepEqual([...out.featureSummary[0].extended], [true, false, false, false])
+  })
+
+  it('still activates under per-frame landmark jitter (EMA)', () => {
+    const d = new GestureDetector()
+    const base = indexUp()
+    let out = d.update(tracked([base], ['Right']), 0)
+    for (let frame = 1; frame <= 20; frame++) {
+      const jittered = base.map((p, i) => ({
+        x: p.x + ((i + frame) % 2 === 0 ? 0.006 : -0.006),
+        y: p.y,
+        z: p.z,
+      }))
+      out = d.update(tracked([jittered], ['Right']), frame * 16)
+    }
+    assert.equal(out.technique, 'blue')
+  })
+
+  it('holds Gojo domain for the full 400ms', () => {
+    const d = new GestureDetector()
+    const frame = () =>
+      tracked([openUp([0.38, 0.72]), openUp([0.47, 0.72])], ['Unknown', 'Unknown'])
+
+    assert.equal(d.update(frame(), 0).candidate?.id, 'gojo-domain')
+    assert.equal(d.update(frame(), 200).technique, 'idle')
+    assert.equal(d.update(frame(), 399).technique, 'idle')
+    assert.equal(d.update(frame(), 400).technique, 'gojo-domain')
+  })
+
+  it('rides over a short dropout, then needs a cooldown before re-arming', () => {
+    const d = new GestureDetector()
+    const blue = () => tracked([indexUp()], ['Right'])
+    const none = () => tracked([], [])
+
+    d.update(blue(), 0)
+    assert.equal(d.update(blue(), 250).technique, 'blue')
+    // Release grace (250ms): pose lost at 300, still Blue until 550.
+    assert.equal(d.update(none(), 300).technique, 'blue')
+    assert.equal(d.update(none(), 549).technique, 'blue')
+    assert.equal(d.update(none(), 550).technique, 'idle')
+    // Cooldown runs to 750: re-presenting Blue cannot start a hold yet.
+    const blocked = d.update(blue(), 600)
+    assert.equal(blocked.technique, 'idle')
+    assert.equal(blocked.matched, 'blue')
+    assert.equal(blocked.candidate, null)
+    assert.equal(d.update(blue(), 740).candidate, null)
+    // After cooldown a fresh 250ms hold is required.
+    assert.equal(d.update(blue(), 760).candidate?.progress, 0)
+    assert.equal(d.update(blue(), 1009).technique, 'idle')
+    assert.equal(d.update(blue(), 1010).technique, 'blue')
+  })
+
+  it('fires Hollow Purple once on a fast thumb flick, not twice', () => {
+    const probe = makeHand({ extended: [false, true, false, false] })
+    const middleTip = probe[12]
+    const touching = () =>
+      tracked([makeHand({ extended: [false, true, false, false], thumbTip: [middleTip.x, middleTip.y] })], ['Right'])
+    const flicked = () =>
+      tracked(
+        [makeHand({ extended: [false, true, false, false], thumbTip: [middleTip.x + 0.185, middleTip.y + 0.01] })],
+        ['Right'],
+      )
+
+    const d = new GestureDetector()
+    const events: string[] = []
+    let out = d.update(touching(), 0)
+    for (let t = 16; t <= 112; t += 16) out = d.update(touching(), t)
+    for (const t of [128, 144, 160]) {
+      out = d.update(flicked(), t)
+      for (const e of out.events) events.push(e.kind)
+    }
+    assert.deepEqual(events, ['purple'])
+    assert.equal(out.technique, 'purple')
+    // Flicking again during the one-shot does not refire.
+    const again = d.update(flicked(), 176)
+    assert.equal(again.events.length, 0)
+    assert.equal(again.technique, 'purple')
+  })
+
+  it('fires Getsuga on a sideways two-finger swing', () => {
+    const d = new GestureDetector()
+    const pose = (x: number) =>
+      tracked(
+        [makeHand({ wrist: [x, 0.7], extended: [true, true, false, false], sideways: [true, true, false, false] })],
+        ['Right'],
+      )
+    // Start at 1000ms like a real monotonic clock (armedSince=0 is the
+    // "not armed" sentinel in the state machine).
+    d.update(pose(0.3), 1000)
+    d.update(pose(0.3), 1050)
+    d.update(pose(0.3), 1100)
+    let out = d.update(pose(0.55), 1116)
+    if (out.events.length === 0) out = d.update(pose(0.6), 1132)
+    assert.equal(out.technique, 'getsuga')
+    const evt = out.events.find((e) => e.kind === 'getsuga')
+    assert.ok(evt && evt.kind === 'getsuga')
+    assert.ok(evt.path.length >= 2)
+  })
+
+  it('never activates a disabled placeholder through the detector', () => {
+    const d = new GestureDetector()
+    let out = d.update(tracked([openUp([0.4, 0.75])], ['Right']), 0)
+    out = d.update(tracked([openUp([0.4, 0.75])], ['Right']), 1000)
+    assert.equal(out.technique, 'idle')
+    assert.equal(out.matched, null)
+  })
+})

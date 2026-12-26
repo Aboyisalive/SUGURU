@@ -1,4 +1,4 @@
-import { TECHNIQUES } from './techniques/registry'
+import { TECHNIQUES } from './techniques/registry.ts'
 import type { TechniqueId } from './techniques/types'
 import type { Handedness, LandmarkPoint, TrackedHands } from './tracking'
 
@@ -15,6 +15,12 @@ import type { Handedness, LandmarkPoint, TrackedHands } from './tracking'
  * Adding a gesture: write a matcher over HandFeature[], add a config
  * entry, and register the technique in src/techniques/registry.ts.
  * Pure + typed (no DOM/MediaPipe/Three) → unit-testable with synthetics.
+ *
+ * Reliability layers (in order): per-hand EMA landmark smoothing with a
+ * teleport snap, finger-extension hysteresis (separate enter/exit
+ * ratios), per-gesture hold/release debounce, and a short re-activation
+ * cooldown after a held pose fully releases. The detector output carries
+ * the pending candidate + hold progress so the HUD can show charge-up.
  */
 
 /** Flip if MediaPipe's handedness labels turn out mirrored on your setup. */
@@ -52,7 +58,11 @@ export interface HandFeature {
   landmarks: readonly LandmarkPoint[]
   /** [index, middle, ring, pinky] extended? (ratio-based, orientation-free) */
   extended: [boolean, boolean, boolean, boolean]
+  /** Raw extension ratios (wrist→tip / wrist→pip) behind `extended`. */
+  extensionRatios: [number, number, number, number]
   thumbExtended: boolean
+  /** Raw thumb extension ratio behind `thumbExtended`. */
+  thumbRatio: number
   palmLength: number
   wrist: { x: number; y: number }
   center: { x: number; y: number }
@@ -72,9 +82,69 @@ function dist(a: { x: number; y: number }, b: { x: number; y: number }): number 
   return Math.hypot(a.x - b.x, a.y - b.y)
 }
 
-function fingerExtended(hand: readonly LandmarkPoint[], finger: (typeof FINGERS)[number]): boolean {
-  return dist(hand[WRIST], hand[finger.tip]) > dist(hand[WRIST], hand[finger.pip]) * 1.12
+/** Extension ratio for one finger: >~1.2 reads extended, <1 reads folded. */
+export function fingerExtensionRatio(
+  hand: readonly LandmarkPoint[],
+  finger: (typeof FINGERS)[number],
+): number {
+  return dist(hand[WRIST], hand[finger.tip]) / Math.max(dist(hand[WRIST], hand[finger.pip]), 1e-6)
 }
+
+function fingerExtended(hand: readonly LandmarkPoint[], finger: (typeof FINGERS)[number]): boolean {
+  return fingerExtensionRatio(hand, finger) > 1.12
+}
+
+/** Ratio above which a folded finger counts as extended (hysteresis enter). */
+export const EXTEND_ENTER_RATIO = 1.18
+/** Ratio below which an extended finger counts as folded (hysteresis exit). */
+export const EXTEND_EXIT_RATIO = 1.06
+
+/**
+ * One hysteresis step: between the enter/exit ratios the previous state
+ * sticks, so a finger hovering at the boundary stops flickering.
+ */
+export function hysteresisFlag(prev: boolean, ratio: number, enter = EXTEND_ENTER_RATIO, exit = EXTEND_EXIT_RATIO): boolean {
+  if (ratio > enter) return true
+  if (ratio < exit) return false
+  return prev
+}
+
+/** Apply `hysteresisFlag` to all four fingers. `prev` null = all folded. */
+export function applyExtensionHysteresis(
+  prev: readonly boolean[] | null,
+  ratios: readonly number[],
+): [boolean, boolean, boolean, boolean] {
+  return [
+    hysteresisFlag(prev?.[0] ?? false, ratios[0] ?? 0),
+    hysteresisFlag(prev?.[1] ?? false, ratios[1] ?? 0),
+    hysteresisFlag(prev?.[2] ?? false, ratios[2] ?? 0),
+    hysteresisFlag(prev?.[3] ?? false, ratios[3] ?? 0),
+  ]
+}
+
+/** EMA weight given to the newest landmark sample (0..1). */
+export const LANDMARK_EMA_ALPHA = 0.5
+/** A landmark jumping further than this (normalized units) snaps, no EMA. */
+export const LANDMARK_SNAP_DISTANCE = 0.35
+
+/** One EMA step over a whole hand of landmarks. Pure. */
+export function emaLandmarks(
+  prev: readonly LandmarkPoint[],
+  next: readonly LandmarkPoint[],
+  alpha: number = LANDMARK_EMA_ALPHA,
+): LandmarkPoint[] {
+  return next.map((p, i) => {
+    const q = prev[i] ?? p
+    return {
+      x: q.x + (p.x - q.x) * alpha,
+      y: q.y + (p.y - q.y) * alpha,
+      z: q.z + (p.z - q.z) * alpha,
+    }
+  })
+}
+
+/** After a held pose fully releases, this pause before it can re-arm. */
+export const REACTIVATION_COOLDOWN_MS = 200
 
 /** Direction of a finger (mcp→tip): 'up' if steeply upward, 'sideways' if mostly horizontal. */
 function pointingUp(hand: readonly LandmarkPoint[], finger: (typeof FINGERS)[number]): boolean {
@@ -96,7 +166,9 @@ export function extractFeature(
 ): HandFeature | null {
   if (hand.length < 21) return null
   const palmLength = Math.max(dist(hand[WRIST], hand[MIDDLE_MCP]), 1e-6)
+  const extensionRatios = FINGERS.map((f) => fingerExtensionRatio(hand, f)) as HandFeature['extensionRatios']
   const extended = FINGERS.map((f) => fingerExtended(hand, f)) as HandFeature['extended']
+  const thumbRatio = dist(hand[WRIST], hand[THUMB_TIP]) / Math.max(dist(hand[WRIST], hand[2]), 1e-6)
   const centerPoints = [hand[WRIST], hand[INDEX_MCP], hand[MIDDLE_MCP], hand[PINKY_MCP]]
   const center = {
     x: centerPoints.reduce((s, p) => s + p.x, 0) / centerPoints.length,
@@ -108,7 +180,9 @@ export function extractFeature(
     handedness,
     landmarks: hand,
     extended,
-    thumbExtended: dist(hand[WRIST], hand[THUMB_TIP]) > dist(hand[WRIST], hand[2]) * 1.15,
+    extensionRatios,
+    thumbExtended: thumbRatio > 1.15,
+    thumbRatio,
     palmLength,
     wrist: { x: hand[WRIST].x, y: hand[WRIST].y },
     center,
@@ -238,12 +312,15 @@ export interface StaticGestureConfig {
  * Static (held-pose) gestures, in priority order. Purple and Getsuga are
  * one-shot/motion gestures handled by their state machines in the detector.
  */
+// Hold times are deliberate, not snappy: domains need ~400ms of steady
+// pose so passing two-handed shapes don't trigger them, single-finger
+// techniques 250ms. Release grace rides over brief tracking dropouts.
 export const GESTURE_CONFIG: StaticGestureConfig[] = [
-  { id: 'blue-red', matcher: matchers['blue-red'], holdMs: 150, releaseMs: 300, enabled: true },
-  { id: 'sukuna-domain', matcher: matchers['sukuna-domain'], holdMs: 180, releaseMs: 350, enabled: true },
-  { id: 'gojo-domain', matcher: matchers['gojo-domain'], holdMs: 180, releaseMs: 350, enabled: true },
-  { id: 'blue', matcher: matchers.blue, holdMs: 120, releaseMs: 250, enabled: true },
-  { id: 'red', matcher: matchers.red, holdMs: 120, releaseMs: 250, enabled: true },
+  { id: 'blue-red', matcher: matchers['blue-red'], holdMs: 300, releaseMs: 300, enabled: true },
+  { id: 'sukuna-domain', matcher: matchers['sukuna-domain'], holdMs: 400, releaseMs: 350, enabled: true },
+  { id: 'gojo-domain', matcher: matchers['gojo-domain'], holdMs: 400, releaseMs: 350, enabled: true },
+  { id: 'blue', matcher: matchers.blue, holdMs: 250, releaseMs: 250, enabled: true },
+  { id: 'red', matcher: matchers.red, holdMs: 250, releaseMs: 250, enabled: true },
   { id: 'bankai', matcher: matchers.bankai, holdMs: 150, releaseMs: 300, enabled: false },
   // Naruto: mapping exists, gestures undefined — enable when poses are designed.
   { id: 'rasengan', matcher: matchers.rasengan, holdMs: 150, releaseMs: 300, enabled: false },
@@ -254,14 +331,41 @@ export type GestureEvent =
   | { kind: 'purple' }
   | { kind: 'getsuga'; path: Array<{ x: number; y: number }> }
 
+/** A pose currently being held toward activation (charge-up). */
+export interface CandidateInfo {
+  id: TechniqueId
+  /** Milliseconds the pose has been held so far. */
+  holdMs: number
+  /** Milliseconds required before it activates. */
+  requiredHoldMs: number
+  /** holdMs / requiredHoldMs, clamped to 0..1. */
+  progress: number
+}
+
+/** Per-hand classification summary, for the debug panel. */
+export interface FeatureSummary {
+  handedness: Handedness
+  extended: [boolean, boolean, boolean, boolean]
+  extendedCount: number
+  thumbExtended: boolean
+  indexUp: boolean
+  fingersUp: boolean
+}
+
 export interface GestureOutput {
   /** Held technique currently active ('idle' when none). */
   technique: TechniqueId
   /** One-shot events fired this frame (Purple flick, Getsuga slash). */
   events: GestureEvent[]
+  /** Pending pose + hold progress this frame, or null when none/active. */
+  candidate: CandidateInfo | null
+  /** Raw matcher winner this frame (debug), regardless of hold state. */
+  matched: TechniqueId | null
+  /** Landmarks after EMA smoothing — what the classifier actually saw. */
+  smoothedHands: LandmarkPoint[][]
+  /** Per-hand feature summary (debug), aligned with the input hands. */
+  featureSummary: FeatureSummary[]
 }
-
-const idleOutput = (events: GestureEvent[] = []): GestureOutput => ({ technique: 'idle', events })
 
 /**
  * Stateful detector: config-driven static matching with hold/release
@@ -285,11 +389,23 @@ export const SPECIAL_GESTURE_CONFIG = {
   },
 } as const
 
+/** Stable per-hand key for smoothing/hysteresis state. */
+function handKey(handedness: Handedness, index: number): string {
+  return handedness !== 'Unknown' ? handedness : `hand-${index}`
+}
+
 export class GestureDetector {
   private active: TechniqueId = 'idle'
   private candidate: TechniqueId | null = null
   private candidateSince = 0
   private missingSince: number | null = null
+  /** Smoothed landmarks per hand key (EMA state). */
+  private smoothedByKey = new Map<string, LandmarkPoint[]>()
+  /** Hysteresis state per hand key. */
+  private extendedByKey = new Map<string, [boolean, boolean, boolean, boolean]>()
+  private thumbByKey = new Map<string, boolean>()
+  /** Technique id -> earliest ms it may start a new hold (after release). */
+  private reactivateAfter = new Map<TechniqueId, number>()
 
   // One-shot state (Purple/Getsuga hold the scene for their duration).
   private oneShot: { id: TechniqueId; untilMs: number } | null = null
@@ -305,24 +421,40 @@ export class GestureDetector {
 
   update(tracked: TrackedHands, nowMs: number): GestureOutput {
     const events: GestureEvent[] = []
-    const features = extractFeatures(tracked)
+    const smoothedHands = this.smoothHands(tracked)
+    const rawFeatures = extractFeatures({ hands: smoothedHands, handedness: tracked.handedness })
+    const features = this.applyHysteresis(rawFeatures)
     const ctx: MatchContext = { hands: features }
+    const featureSummary: FeatureSummary[] = features.map((f) => ({
+      handedness: f.handedness,
+      extended: [...f.extended] as FeatureSummary['extended'],
+      extendedCount: f.extendedCount,
+      thumbExtended: f.thumbExtended,
+      indexUp: f.indexUp,
+      fingersUp: f.fingersUp,
+    }))
+    const output = (
+      technique: TechniqueId,
+      matched: TechniqueId | null,
+      candidate: CandidateInfo | null,
+    ): GestureOutput => ({ technique, events, candidate, matched, smoothedHands, featureSummary })
 
     // One-shot state machines can preempt held poses (expanded in Stage C).
     const fired = this.updateSpecials(features, nowMs, events)
-    if (fired) return { technique: fired, events }
+    if (fired) return output(fired, null, null)
 
     const matched = this.matchStatic(ctx)
 
     if (this.active !== 'idle') {
       if (matched === this.active) {
         this.missingSince = null
-        return { technique: this.active, events }
+        return output(this.active, matched, null)
       }
       this.missingSince ??= nowMs
       const config = GESTURE_CONFIG.find((c) => c.id === this.active)
       const grace = config?.releaseMs ?? 250
-      if (nowMs - this.missingSince < grace) return { technique: this.active, events }
+      if (nowMs - this.missingSince < grace) return output(this.active, matched, null)
+      this.reactivateAfter.set(this.active, nowMs + REACTIVATION_COOLDOWN_MS)
       this.active = 'idle'
       this.missingSince = null
       this.candidate = null
@@ -330,22 +462,92 @@ export class GestureDetector {
 
     if (matched === null) {
       this.candidate = null
-      return idleOutput(events)
+      return output('idle', null, null)
+    }
+
+    // A just-released pose must rest briefly before it can re-arm, so a
+    // shaky release/re-grip doesn't immediately re-trigger the effect.
+    if (nowMs < (this.reactivateAfter.get(matched) ?? 0)) {
+      this.candidate = null
+      return output('idle', matched, null)
     }
 
     if (this.candidate !== matched) {
       this.candidate = matched
       this.candidateSince = nowMs
-      return idleOutput(events)
     }
 
     const config = GESTURE_CONFIG.find((c) => c.id === matched)!
-    if (nowMs - this.candidateSince >= config.holdMs) {
+    const holdMs = nowMs - this.candidateSince
+    if (holdMs >= config.holdMs) {
       this.active = matched
       this.candidate = null
-      return { technique: this.active, events }
+      return output(this.active, matched, null)
     }
-    return idleOutput(events)
+    return output('idle', matched, {
+      id: matched,
+      holdMs,
+      requiredHoldMs: config.holdMs,
+      progress: Math.min(Math.max(holdMs / config.holdMs, 0), 1),
+    })
+  }
+
+  /**
+   * EMA-smooth each hand's landmarks (keyed by handedness/slot), snapping
+   * on teleports. State for hands absent this frame is dropped. Aligned
+   * with `tracked.hands`.
+   */
+  private smoothHands(tracked: TrackedHands): LandmarkPoint[][] {
+    const seen = new Set<string>()
+    const smoothed = tracked.hands.map((hand, i) => {
+      const key = handKey(tracked.handedness[i] ?? 'Unknown', i)
+      seen.add(key)
+      const prev = this.smoothedByKey.get(key)
+      const snapped =
+        !prev ||
+        prev.length !== hand.length ||
+        hand.some((p, j) => dist(prev[j], p) > LANDMARK_SNAP_DISTANCE)
+      const next = snapped ? hand.map((p) => ({ ...p })) : emaLandmarks(prev, hand)
+      this.smoothedByKey.set(key, next)
+      return next
+    })
+    for (const key of this.smoothedByKey.keys()) {
+      if (!seen.has(key)) this.smoothedByKey.delete(key)
+    }
+    return smoothed
+  }
+
+  /**
+   * Re-derive each feature's extended flags through hysteresis, so a
+   * finger whose ratio hovers between the enter/exit thresholds keeps its
+   * previous state instead of flickering the matchers.
+   */
+  private applyHysteresis(features: HandFeature[]): HandFeature[] {
+    const seen = new Set<string>()
+    const adjusted = features.map((f) => {
+      const key = handKey(f.handedness, f.index)
+      seen.add(key)
+      const extended = applyExtensionHysteresis(this.extendedByKey.get(key) ?? null, f.extensionRatios)
+      const thumbExtended = hysteresisFlag(this.thumbByKey.get(key) ?? false, f.thumbRatio)
+      this.extendedByKey.set(key, extended)
+      this.thumbByKey.set(key, thumbExtended)
+      return {
+        ...f,
+        extended,
+        extendedCount: extended.filter(Boolean).length,
+        thumbExtended,
+        twoFingersHorizontal:
+          extended[0] && extended[1] && !extended[2] && !extended[3] &&
+          pointingSideways(f.landmarks, FINGERS[0]) && pointingSideways(f.landmarks, FINGERS[1]),
+      }
+    })
+    for (const key of this.extendedByKey.keys()) {
+      if (!seen.has(key)) this.extendedByKey.delete(key)
+    }
+    for (const key of this.thumbByKey.keys()) {
+      if (!seen.has(key)) this.thumbByKey.delete(key)
+    }
+    return adjusted
   }
 
   private matchStatic(ctx: MatchContext): TechniqueId | null {
