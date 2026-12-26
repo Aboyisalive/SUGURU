@@ -53,7 +53,7 @@ over it (toggle with **Hide camera**, bottom-left).
 | Left hand, one finger up | Gojo **Reverse Cursed Technique: Red** — burst pushing particles outward |
 | Fist clasped on the open hand (two hands together) | Gojo **Lapse: Blue + Reversal: Red** — two dense spheres side by side, Blue left / Red right, white-hot cores |
 | Closed fist (one hand) or pinch (thumb tip to index tip) | **Cursed Energy: Convergence** — the whole field gathers to one singular tiny white point at centre, nothing orbiting outside it; release disperses back to the starfield |
-| Thumb touching middle fingertip, then flick apart | Gojo **Secret Technique: Hollow Purple** — fires on the flick release, not the pose |
+| Thumb touching middle fingertip (middle finger out, all other fingers curled), hold steady, then flick thumb away fast | Gojo **Secret Technique: Hollow Purple** — fires only on a deliberate fast flick after a held arm (~200ms hold, flick within ~1.2s); ordinary fist/open/index-up motion never fires it |
 | One hand, index + middle crossed, ring + pinky curled | Gojo **Domain Expansion: Infinite Void** — full-canvas void |
 | Interlaced hands, fingers up | Gojo **Domain Expansion: Infinite Void** (alternative trigger) — full-canvas void |
 | Palms pressed together, fingertips up | Sukuna **Domain Expansion: Malevolent Shrine** — shrine silhouette |
@@ -178,8 +178,12 @@ Camera/tracking quality can't be verified headlessly — please check:
   together) vs Convergence (single closed fist, or a thumb–index pinch
   with the thumb well away from the middle tip) — the debug panel's
   `tm:`/`ti:` per-hand ratios show why a sign did or did not read
-- The Purple thumb–middle flick (fires on release speed — tune
-  `SPECIAL_GESTURE_CONFIG` if too eager/lazy)
+- The Purple thumb–middle flick: middle finger out with every other
+  finger curled, thumb on the middle tip held ~200ms, then flicked
+  away fast (watch `tm:` in the debug panel fall below ~0.32 while
+  held, then jump past ~0.75). Tune `SPECIAL_GESTURE_CONFIG.purple`
+  only against camera evidence — fist/open/index-up motion must
+  never fire it
 - Sukuna shrine pose vs Gojo domain: crossed index+middle on one hand
   (primary; check the debug panel's `crossed:` flag), interlaced hands as
   the alternative — and that uncrossed parallel fingers don't trigger it

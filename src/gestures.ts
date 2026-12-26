@@ -474,14 +474,25 @@ export interface GestureOutput {
  * debounce, plus (Stage C) flick/motion state machines. Feed it each new
  * tracked frame with a monotonic timestamp in ms.
  */
-/** One-shot gesture tuning (Purple flick / Getsuga slash). Tweak on camera. */
+/**
+ * One-shot gesture tuning (Purple flick / Getsuga slash). Tweak on camera.
+ *
+ * Hollow Purple is deliberately hard to fire (it misfired on any fast
+ * hand motion before): a proper arm pose held continuously, then a
+ * fast flick inside bounded windows. False positives are the enemy.
+ */
 export const SPECIAL_GESTURE_CONFIG = {
   purple: {
-    closeRatio: 0.4, // thumb–middle distance / palm length counts as touching
-    separateRatio: 0.55, // ...and this far apart counts as released
-    armHoldMs: 60, // touching must hold this long to arm (not a brush-past)
-    minVelocity: 2.5, // palm-lengths per second of separation = a flick
-    cooldownMs: 1500,
+    closeRatio: 0.32, // thumb–middle distance / palm length counts as touching
+    separateRatio: 0.75, // ...and this far apart counts as released by a flick
+    armHoldMs: 200, // touching pose must HOLD this long to arm (not a brush-past)
+    armWindowMs: 1200, // flick must happen within this long after arming
+    flickWindowMs: 200, // ...and within this long of leaving the close band
+    minVelocity: 4.5, // palm-lengths per second of separation = a deliberate flick
+    minDeltaRatio: 0.35, // total separation from the held-close ratio
+    cooldownMs: 4000, // rest after firing (Purple displays 3s, so >= display + rest)
+    frameMin: 0.05, // hand centre must stay inside these frame margins to arm/fire
+    frameMax: 0.95,
   },
   getsuga: {
     armHoldMs: 100, // two-fingers-horizontal pose must hold to arm
@@ -494,6 +505,30 @@ export const SPECIAL_GESTURE_CONFIG = {
 /** Stable per-hand key for smoothing/hysteresis state. */
 function handKey(handedness: Handedness, index: number): string {
   return handedness !== 'Unknown' ? handedness : `hand-${index}`
+}
+
+/**
+ * Hollow Purple arm pose: middle fingertip extended with the thumb
+ * touching it, ring+pinky curled, and the INDEX CURLED as well. The
+ * curled index is a deliberate choice: it separates the flick pose
+ * from Blue/Red's index-up sign and from relaxed two-finger shapes,
+ * so only the thumb–middle flick pose can arm. A fist (middle
+ * curled), an open hand (ring/pinky extended), and an index-up hand
+ * (middle curled) can never arm.
+ */
+function purplePoseOk(hand: HandFeature): boolean {
+  return hand.extended[1] && !hand.extended[0] && !hand.extended[2] && !hand.extended[3]
+}
+
+/** Loose in-frame gate: hand centre inside the frame margins. */
+function purpleInFrame(hand: HandFeature): boolean {
+  const cfg = SPECIAL_GESTURE_CONFIG.purple
+  return (
+    hand.center.x >= cfg.frameMin &&
+    hand.center.x <= cfg.frameMax &&
+    hand.center.y >= cfg.frameMin &&
+    hand.center.y <= cfg.frameMax
+  )
 }
 
 export class GestureDetector {
@@ -511,7 +546,18 @@ export class GestureDetector {
 
   // One-shot state (Purple/Getsuga hold the scene for their duration).
   private oneShot: { id: TechniqueId; untilMs: number } | null = null
-  private purple = { key: '', armedSince: 0, prevRatio: 0, prevTime: 0, cooldownUntil: 0 }
+  private purple = {
+    key: '',
+    candidateSince: null as number | null, // continuous proper close pose began
+    armedAt: null as number | null, // arm hold completed (arm window starts here)
+    exitSince: null as number | null, // ratio first left the close band after arming
+    exitSamples: 0, // frames spent outside the close band since exitSince
+    minCloseRatio: Number.POSITIVE_INFINITY, // tightest ratio held while close/armed
+    prevRatio: 0,
+    prevTime: 0,
+    blocked: false, // disarmed until this hand separates again (window/slow-flick expiry)
+    cooldownUntil: 0,
+  }
   private getsuga = {
     key: '',
     armedSince: 0,
@@ -663,6 +709,151 @@ export class GestureDetector {
   }
 
   /**
+   * Hollow Purple state machine. Returns true exactly once per flick.
+   *
+   * Phases (single tracked hand throughout — loss/switch disarms):
+   *  1. Arming: purplePoseOk + in-frame + thumb–middle ratio <
+   *     closeRatio, held CONTINUOUSLY for armHoldMs. Any break
+   *     (pose, ratio, hand) resets the timer — a brush-past or an
+   *     oscillating ratio never arms.
+   *  2. Armed: the flick must begin and fire within armWindowMs of
+   *     arming, else disarm (blocked until the fingers separate and
+   *     a fresh hold occurs — no stale armed state).
+   *  3. Flick: ratio leaves the close band; fire requires ratio >=
+   *     separateRatio, separation delta >= minDeltaRatio from the
+   *     held-close ratio, within flickWindowMs of leaving the band,
+   *     at >= minVelocity (instantaneous or averaged since exit),
+   *     on at least the SECOND frame outside the band (a one-frame
+   *     spike cannot fire), with the arm pose still intact.
+   *  Slow releases time out of the flick window and block re-arming
+   *  until the hand closes again. Cooldown (4000ms) outlasts the 3s
+   *  display. Ratios come from EMA-smoothed landmarks, so a real
+   *  flick arrives as a fast multi-frame ramp, not a teleport.
+   */
+  private updatePurple(features: HandFeature[], nowMs: number, events: GestureEvent[]): boolean {
+    const cfg = SPECIAL_GESTURE_CONFIG.purple
+    const p = this.purple
+    const resetArm = (): void => {
+      p.key = ''
+      p.candidateSince = null
+      p.armedAt = null
+      p.exitSince = null
+      p.exitSamples = 0
+      p.minCloseRatio = Number.POSITIVE_INFINITY
+      p.blocked = false
+    }
+
+    if (nowMs < p.cooldownUntil) {
+      resetArm()
+      return false
+    }
+
+    const keyOf = (f: HandFeature): string =>
+      f.handedness !== 'Unknown' ? f.handedness : `hand-${f.index}`
+
+    // Blocked (expired arm / timed-out slow flick): no re-arm until
+    // this hand's fingers separate, or the hand leaves the frame.
+    if (p.blocked) {
+      const blockedHand = p.key ? features.find((f) => keyOf(f) === p.key) : undefined
+      if (!blockedHand || blockedHand.thumbMiddleRatio >= cfg.closeRatio) {
+        resetArm()
+      } else {
+        return false
+      }
+    }
+
+    const hand = p.key ? features.find((f) => keyOf(f) === p.key) : undefined
+    if (p.key && !hand) {
+      resetArm() // hand lost / switched mid-arm: disarm, never fire for another hand
+    } else if (hand && (p.candidateSince !== null || p.armedAt !== null)) {
+      if (!purplePoseOk(hand) || !purpleInFrame(hand)) {
+        resetArm() // pose broke (or hand left the frame margins): disarm
+        return false
+      }
+      if (p.armedAt !== null) {
+        if (nowMs - p.armedAt > cfg.armWindowMs) {
+          p.candidateSince = null
+          p.armedAt = null
+          p.exitSince = null
+          p.exitSamples = 0
+          p.minCloseRatio = Number.POSITIVE_INFINITY
+          p.blocked = true // until the fingers separate and a fresh hold occurs
+        } else if (hand.thumbMiddleRatio < cfg.closeRatio) {
+          p.exitSince = null
+          p.exitSamples = 0
+          p.minCloseRatio = Math.min(p.minCloseRatio, hand.thumbMiddleRatio)
+        } else {
+          if (p.exitSince === null) {
+            p.exitSince = nowMs
+            p.exitSamples = 1
+          } else {
+            p.exitSamples += 1
+          }
+          const dt = (nowMs - p.prevTime) / 1000
+          const instantVelocity = dt > 0 ? (hand.thumbMiddleRatio - p.prevRatio) / dt : 0
+          const exitDt = (nowMs - p.exitSince) / 1000
+          const avgVelocity =
+            exitDt > 0 ? (hand.thumbMiddleRatio - p.minCloseRatio) / exitDt : instantVelocity
+          const delta = hand.thumbMiddleRatio - p.minCloseRatio
+          if (
+            hand.thumbMiddleRatio >= cfg.separateRatio &&
+            delta >= cfg.minDeltaRatio &&
+            p.exitSamples >= 2 &&
+            nowMs - p.exitSince <= cfg.flickWindowMs &&
+            (instantVelocity >= cfg.minVelocity || avgVelocity >= cfg.minVelocity)
+          ) {
+            events.push({ kind: 'purple' })
+            resetArm()
+            p.cooldownUntil = nowMs + cfg.cooldownMs
+            p.prevRatio = hand.thumbMiddleRatio
+            p.prevTime = nowMs
+            this.startOneShot('purple', nowMs)
+            return true
+          }
+          if (nowMs - p.exitSince > cfg.flickWindowMs) {
+            // Slow release: never became a flick. Block until re-close.
+            p.candidateSince = null
+            p.armedAt = null
+            p.exitSince = null
+            p.exitSamples = 0
+            p.minCloseRatio = Number.POSITIVE_INFINITY
+            p.blocked = true
+          }
+        }
+      } else if (hand.thumbMiddleRatio < cfg.closeRatio) {
+        p.minCloseRatio = Math.min(p.minCloseRatio, hand.thumbMiddleRatio)
+        if (p.candidateSince !== null && nowMs - p.candidateSince >= cfg.armHoldMs) {
+          p.armedAt = nowMs
+        }
+      } else {
+        resetArm() // rose out of the close band before the hold completed: brush-past
+        return false
+      }
+      p.prevRatio = hand.thumbMiddleRatio
+      p.prevTime = nowMs
+      return false
+    }
+
+    // No active arm for a tracked hand: start a fresh candidate only
+    // from a proper, in-frame, touching pose.
+    const cand = features.find(
+      (f) => purplePoseOk(f) && purpleInFrame(f) && f.thumbMiddleRatio < cfg.closeRatio,
+    )
+    if (cand) {
+      p.key = keyOf(cand)
+      p.candidateSince = nowMs
+      p.armedAt = null
+      p.exitSince = null
+      p.exitSamples = 0
+      p.minCloseRatio = cand.thumbMiddleRatio
+      p.prevRatio = cand.thumbMiddleRatio
+      p.prevTime = nowMs
+      p.blocked = false
+    }
+    return false
+  }
+
+  /**
    * One-shot state machines. Returns the technique to show this frame
    * (a just-fired gesture, or one still within its duration), else null.
    */
@@ -676,46 +867,8 @@ export class GestureDetector {
       this.oneShot = null
     }
 
-    // --- Hollow Purple: thumb touching middle fingertip, then flick apart.
-    const purpleCfg = SPECIAL_GESTURE_CONFIG.purple
-    if (nowMs >= this.purple.cooldownUntil && features.length > 0) {
-      let best: HandFeature | null = null
-      let bestRatio = Number.POSITIVE_INFINITY
-      for (const f of features) {
-        const ratio = dist(f.thumbTip, f.middleTip) / f.palmLength
-        if (ratio < bestRatio) {
-          bestRatio = ratio
-          best = f
-        }
-      }
-      if (best) {
-        const key = best.handedness !== 'Unknown' ? best.handedness : `hand-${best.index}`
-        if (bestRatio < purpleCfg.closeRatio) {
-          if (this.purple.key !== key || this.purple.armedSince === 0) {
-            this.purple = { ...this.purple, key, armedSince: nowMs }
-          }
-          this.purple.prevRatio = bestRatio
-          this.purple.prevTime = nowMs
-        } else if (this.purple.key === key && this.purple.armedSince > 0 && nowMs - this.purple.armedSince >= purpleCfg.armHoldMs) {
-          const dt = (nowMs - this.purple.prevTime) / 1000
-          const velocity = dt > 0 ? (bestRatio - this.purple.prevRatio) / dt : 0
-          if (bestRatio >= purpleCfg.separateRatio && velocity >= purpleCfg.minVelocity) {
-            events.push({ kind: 'purple' })
-            this.purple.armedSince = 0
-            this.purple.cooldownUntil = nowMs + purpleCfg.cooldownMs
-            this.startOneShot('purple', nowMs)
-            return 'purple'
-          }
-          if (bestRatio > 1.2) this.purple.armedSince = 0 // slow release: disarm
-          this.purple.prevRatio = bestRatio
-          this.purple.prevTime = nowMs
-        } else {
-          this.purple.prevRatio = bestRatio
-          this.purple.prevTime = nowMs
-          if (bestRatio > 1.2) this.purple.armedSince = 0
-        }
-      }
-    }
+    // --- Hollow Purple: held thumb–middle arm pose, then a deliberate flick.
+    if (this.updatePurple(features, nowMs, events)) return 'purple'
 
     // --- Getsuga: two fingers horizontal (sword), then swing the blade tip.
     const getsugaCfg = SPECIAL_GESTURE_CONFIG.getsuga

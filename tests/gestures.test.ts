@@ -3,6 +3,7 @@ import { describe, it } from 'node:test'
 import {
   GESTURE_CONFIG,
   GestureDetector,
+  SPECIAL_GESTURE_CONFIG,
   applyExtensionHysteresis,
   emaLandmarks,
   extractFeature,
@@ -149,6 +150,22 @@ const pinchHand = (wrist: readonly [number, number] = [0.4, 0.75]) => {
     extended: [false, true, false, false],
     thumbTip: [probe[8].x, probe[8].y],
   })
+}
+/**
+ * Hollow Purple synthetic hands (default wrist): middle extended with
+ * index+ring+pinky curled; thumbTip displaced dx from the middle tip.
+ * dx=0 is the touching arm pose, dx~0.28 the flicked-away pose.
+ */
+function purpleHandAt(dx: number, extended: readonly [boolean, boolean, boolean, boolean] = [false, true, false, false]): Pt[] {
+  const probe = makeHand({ extended: [false, true, false, false] })
+  const tip = probe[12]
+  return makeHand({ extended, thumbTip: [tip.x + dx, tip.y] })
+}
+function purpleTouching(handedness: Handedness = 'Right') {
+  return tracked([purpleHandAt(0)], [handedness])
+}
+function purpleFlicked(handedness: Handedness = 'Right') {
+  return tracked([purpleHandAt(0.28)], [handedness])
 }
 /** Thumb midway between extended index+middle tips: close to BOTH. */
 const pinchBothTips = (wrist: readonly [number, number] = [0.4, 0.75]) => {
@@ -938,31 +955,218 @@ describe('GestureDetector', () => {
     assert.equal(d.update(clasp(), 300).technique, 'blue-red')
   })
 
-  it('fires Hollow Purple once on a fast thumb flick, not twice', () => {
-    const probe = makeHand({ extended: [false, true, false, false] })
-    const middleTip = probe[12]
-    const touching = () =>
-      tracked([makeHand({ extended: [false, true, false, false], thumbTip: [middleTip.x, middleTip.y] })], ['Right'])
-    const flicked = () =>
-      tracked(
-        [makeHand({ extended: [false, true, false, false], thumbTip: [middleTip.x + 0.185, middleTip.y + 0.01] })],
-        ['Right'],
-      )
+  it('Hollow Purple config is tightened (held arm, bounded flick, long cooldown)', () => {
+    const cfg = SPECIAL_GESTURE_CONFIG.purple
+    assert.ok(cfg.closeRatio <= 0.32, `closeRatio ${cfg.closeRatio}`)
+    assert.ok(cfg.separateRatio >= 0.75, `separateRatio ${cfg.separateRatio}`)
+    assert.ok(cfg.armHoldMs >= 200, `armHoldMs ${cfg.armHoldMs}`)
+    assert.ok(cfg.armWindowMs <= 1200, `armWindowMs ${cfg.armWindowMs}`)
+    assert.ok(cfg.minVelocity >= 4.5, `minVelocity ${cfg.minVelocity}`)
+    assert.ok(cfg.minDeltaRatio >= 0.35, `minDeltaRatio ${cfg.minDeltaRatio}`)
+    assert.ok(cfg.flickWindowMs <= 200, `flickWindowMs ${cfg.flickWindowMs}`)
+    assert.ok(cfg.cooldownMs >= 4000, `cooldownMs ${cfg.cooldownMs}`)
+  })
 
+  it('fires Hollow Purple once on a proper held arm + fast flick, not twice', () => {
     const d = new GestureDetector()
     const events: string[] = []
-    let out = d.update(touching(), 0)
-    for (let t = 16; t <= 112; t += 16) out = d.update(touching(), t)
-    for (const t of [128, 144, 160]) {
-      out = d.update(flicked(), t)
+    let out = d.update(purpleTouching(), 1000)
+    for (let t = 1016; t <= 1240; t += 16) out = d.update(purpleTouching(), t)
+    assert.deepEqual(events, [])
+    for (const t of [1256, 1272, 1288]) {
+      out = d.update(purpleFlicked(), t)
       for (const e of out.events) events.push(e.kind)
     }
     assert.deepEqual(events, ['purple'])
     assert.equal(out.technique, 'purple')
-    // Flicking again during the one-shot does not refire.
-    const again = d.update(flicked(), 176)
+    // Flicking again during display/cooldown does not refire.
+    const again = d.update(purpleFlicked(), 1304)
     assert.equal(again.events.length, 0)
     assert.equal(again.technique, 'purple')
+  })
+
+  it('Hollow Purple: brush-past (close shorter than the arm hold) then fast separation does not fire', () => {
+    const d = new GestureDetector()
+    const events: string[] = []
+    let out = d.update(purpleTouching(), 1000)
+    for (let t = 1016; t <= 1048; t += 16) out = d.update(purpleTouching(), t)
+    for (const t of [1064, 1080, 1096, 1112]) {
+      out = d.update(purpleFlicked(), t)
+      for (const e of out.events) events.push(e.kind)
+    }
+    assert.deepEqual(events, [])
+    assert.equal(out.technique, 'idle')
+  })
+
+  it('Hollow Purple: fist close then fast open does not fire', () => {
+    const d = new GestureDetector()
+    const events: string[] = []
+    let out = d.update(tracked([fist([0.4, 0.75])], ['Right']), 1000)
+    for (let t = 1016; t <= 1320; t += 16) {
+      out = d.update(tracked([fist([0.4, 0.75])], ['Right']), t)
+      for (const e of out.events) events.push(e.kind)
+    }
+    for (let t = 1336; t <= 1420; t += 16) {
+      out = d.update(tracked([openUp([0.4, 0.75])], ['Right']), t)
+      for (const e of out.events) events.push(e.kind)
+    }
+    assert.deepEqual(events, [])
+  })
+
+  it('Hollow Purple: open-hand thumb-to-middle touch + flick (ring/pinky extended) does not fire', () => {
+    const d = new GestureDetector()
+    const events: string[] = []
+    const openTouch = () => tracked([purpleHandAt(0, [true, true, true, true])], ['Right'])
+    const openFlick = () => tracked([purpleHandAt(0.28, [true, true, true, true])], ['Right'])
+    let out = d.update(openTouch(), 1000)
+    for (let t = 1016; t <= 1320; t += 16) out = d.update(openTouch(), t)
+    for (const t of [1336, 1352, 1368]) {
+      out = d.update(openFlick(), t)
+      for (const e of out.events) events.push(e.kind)
+    }
+    assert.deepEqual(events, [])
+  })
+
+  it('Hollow Purple: index-up hand moving fast does not fire', () => {
+    const d = new GestureDetector()
+    const events: string[] = []
+    const probe = makeHand({ extended: [true, false, false, false] })
+    const midTip = probe[12]
+    const touch = () =>
+      tracked([makeHand({ extended: [true, false, false, false], thumbTip: [midTip.x, midTip.y] })], ['Right'])
+    const flick = () =>
+      tracked(
+        [makeHand({ extended: [true, false, false, false], thumbTip: [midTip.x + 0.28, midTip.y] })],
+        ['Right'],
+      )
+    let out = d.update(touch(), 1000)
+    for (let t = 1016; t <= 1320; t += 16) out = d.update(touch(), t)
+    for (const t of [1336, 1352, 1368]) {
+      out = d.update(flick(), t)
+      for (const e of out.events) events.push(e.kind)
+    }
+    assert.deepEqual(events, [])
+  })
+
+  it('Hollow Purple: slow separation after a proper arm does not fire', () => {
+    const d = new GestureDetector()
+    const events: string[] = []
+    let out = d.update(purpleTouching(), 1000)
+    for (let t = 1016; t <= 1240; t += 16) out = d.update(purpleTouching(), t)
+    // Thumb drifts away 0.008/frame (~2.3 palm-lengths/s after the palm
+    // scaling, well under the flick velocity) for ~650ms.
+    for (let s = 1; s <= 40; s++) {
+      out = d.update(tracked([purpleHandAt(s * 0.008)], ['Right']), 1240 + s * 16)
+      for (const e of out.events) events.push(e.kind)
+    }
+    assert.deepEqual(events, [])
+    assert.equal(out.technique, 'idle')
+  })
+
+  it('Hollow Purple: flick after the arm window expires does not fire; a fresh hold re-arms', () => {
+    const d = new GestureDetector()
+    const events: string[] = []
+    let out = d.update(purpleTouching(), 1000)
+    // Hold the touch well past arm(1208)+1200ms window.
+    for (let t = 1016; t <= 2440; t += 16) {
+      out = d.update(purpleTouching(), t)
+      for (const e of out.events) events.push(e.kind)
+    }
+    for (const t of [2456, 2472, 2488]) {
+      out = d.update(purpleFlicked(), t)
+      for (const e of out.events) events.push(e.kind)
+    }
+    assert.deepEqual(events, [])
+    // Fingers separated above, so a fresh held arm + flick fires again.
+    for (let t = 2504; t <= 2900; t += 16) {
+      out = d.update(purpleTouching(), t)
+      for (const e of out.events) events.push(e.kind)
+    }
+    for (const t of [2916, 2932, 2948]) {
+      out = d.update(purpleFlicked(), t)
+      for (const e of out.events) events.push(e.kind)
+    }
+    assert.deepEqual(events, ['purple'])
+  })
+
+  it('Hollow Purple: hand disappears or switches hand after arming does not fire', () => {
+    const collect = (d: GestureDetector, make: () => ReturnType<typeof tracked>, times: number[]): string[] => {
+      const events: string[] = []
+      for (const t of times) {
+        const out = d.update(make(), t)
+        for (const e of out.events) events.push(e.kind)
+      }
+      return events
+    }
+    // Disappears, then the same hand reappears already separated.
+    const d1 = new GestureDetector()
+    let events = collect(d1, () => purpleTouching(), [1000, 1100, 1200, 1300])
+    events.push(...collect(d1, () => tracked([], []), [1316, 1332]))
+    events.push(...collect(d1, () => purpleFlicked(), [1348, 1364, 1380]))
+    assert.deepEqual(events, [])
+    // Arm right hand, then only a separated left hand is present.
+    const d2 = new GestureDetector()
+    events = collect(d2, () => purpleTouching(), [1000, 1100, 1200, 1300])
+    events.push(...collect(d2, () => purpleFlicked('Left'), [1316, 1332, 1348]))
+    assert.deepEqual(events, [])
+  })
+
+  it('Hollow Purple: random oscillation (never a held pose) does not fire', () => {
+    const d = new GestureDetector()
+    const events: string[] = []
+    let out = d.update(purpleTouching(), 1000)
+    // Alternate touching/flicked targets every 3 frames (~48ms each):
+    // the ratio crosses the close band constantly, never holding 200ms.
+    for (let i = 1; i <= 72; i++) {
+      const flickPhase = Math.floor(i / 3) % 2 === 1
+      out = d.update(flickPhase ? purpleFlicked() : purpleTouching(), 1000 + i * 16)
+      for (const e of out.events) events.push(e.kind)
+    }
+    assert.deepEqual(events, [])
+    assert.equal(out.technique, 'idle')
+  })
+
+  it('Hollow Purple: a one-frame separation spike does not fire', () => {
+    const d = new GestureDetector()
+    const events: string[] = []
+    let out = d.update(purpleTouching(), 1000)
+    for (let t = 1016; t <= 1320; t += 16) out = d.update(purpleTouching(), t)
+    // Single frame far out (EMA ratio crosses separateRatio once), then back.
+    out = d.update(tracked([purpleHandAt(0.34)], ['Right']), 1336)
+    for (const e of out.events) events.push(e.kind)
+    for (let t = 1352; t <= 1420; t += 16) {
+      out = d.update(purpleTouching(), t)
+      for (const e of out.events) events.push(e.kind)
+    }
+    assert.deepEqual(events, [])
+  })
+
+  it('Hollow Purple: second flick during the 4000ms cooldown does not refire', () => {
+    const d = new GestureDetector()
+    const events: string[] = []
+    let fireT = -1
+    d.update(purpleTouching(), 1000)
+    for (let t = 1016; t <= 1240; t += 16) d.update(purpleTouching(), t)
+    for (const t of [1256, 1272, 1288, 1304]) {
+      const out = d.update(purpleFlicked(), t)
+      for (const e of out.events) {
+        events.push(e.kind)
+        fireT = t
+      }
+      if (fireT >= 0) break
+    }
+    assert.ok(fireT > 0, 'first flick should have fired')
+    // Hold a fresh proper touch through the display and into cooldown,
+    // then flick again well before cooldown expiry (fireT+4000).
+    for (let t = fireT + 16; t <= fireT + 3504; t += 16) {
+      const out = d.update(purpleTouching(), t)
+      for (const e of out.events) events.push(e.kind)
+    }
+    for (const t of [fireT + 3520, fireT + 3536, fireT + 3552]) {
+      const out = d.update(purpleFlicked(), t)
+      for (const e of out.events) events.push(e.kind)
+    }
+    assert.deepEqual(events, ['purple'])
   })
 
   it('fires Getsuga on a sideways two-finger swing', () => {
