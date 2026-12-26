@@ -255,11 +255,30 @@ describe('matchers', () => {
       ],
     }
     assert.equal(matcher(occludedOpen), true)
-    // Fist hand with 1 finger up passes only against a clearly open hand (>=3).
-    const oneUpOnOpen = {
+    // A clean index-only-up hand close to an open hand is Blue/Red, NOT
+    // the clasp: the 1-extended allowance excludes indexOnlyUp poses.
+    const rightIndexUpOnOpen = {
       hands: [extractFeature(indexUp([0.42, 0.6]), 'Right', 0)!, extractFeature(openUp([0.5, 0.65]), 'Left', 1)!],
     }
-    assert.equal(matcher(oneUpOnOpen), true)
+    assert.equal(matcher(rightIndexUpOnOpen), false)
+    assert.equal(config('blue').matcher(rightIndexUpOnOpen), true)
+    assert.equal(config('red').matcher(rightIndexUpOnOpen), false)
+    // Mirror: left index-up close to a right open hand reads Red, not Blue+Red.
+    const leftIndexUpOnOpen = {
+      hands: [extractFeature(indexUp([0.42, 0.6]), 'Left', 0)!, extractFeature(openUp([0.5, 0.65]), 'Right', 1)!],
+    }
+    assert.equal(matcher(leftIndexUpOnOpen), false)
+    assert.equal(config('red').matcher(leftIndexUpOnOpen), true)
+    assert.equal(config('blue').matcher(leftIndexUpOnOpen), false)
+    // A fist with ONE stray non-index finger extended still counts as a
+    // clasp against a clearly open hand (>=3 extended).
+    const strayFingerOnOpen = {
+      hands: [
+        extractFeature(makeHand({ wrist: [0.42, 0.6], extended: [false, true, false, false] }), 'Right', 0)!,
+        extractFeature(openUp([0.5, 0.65]), 'Left', 1)!,
+      ],
+    }
+    assert.equal(matcher(strayFingerOnOpen), true)
     const oneUpOnTwoUp = {
       hands: [
         extractFeature(indexUp([0.42, 0.6]), 'Right', 0)!,

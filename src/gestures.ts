@@ -312,7 +312,11 @@ function isPinch(hand: HandFeature): boolean {
  * neither bound. The open hand may read as few as 2 extended fingers
  * under occlusion. The fist hand stays strict: 0 extended, or at most
  * 1 extended only when the other hand is clearly open (>= 3), so a
- * generic two-hand shape cannot qualify by accident.
+ * generic two-hand shape cannot qualify by accident. The 1-extended
+ * allowance never applies to a clean index-only-up pose: that is the
+ * Blue/Red sign (indexOnlyUp), not a stray-finger fist, so an index-up
+ * hand held close to an open hand stays Blue/Red instead of being
+ * swallowed by the clasp.
  */
 export const CLASP_MAX_WRIST_GAP = 1.9
 export const CLASP_MAX_CENTRE_GAP = 1.5
@@ -320,7 +324,9 @@ export const CLASP_MAX_CENTRE_GAP = 1.5
 function claspAssignment(fistHand: HandFeature, openHand: HandFeature): boolean {
   if (openHand.extendedCount < 2) return false
   if (fistHand.extendedCount === 0) return true
-  return fistHand.extendedCount <= 1 && openHand.extendedCount >= 3
+  // One stray finger tolerated against a clearly open hand — unless
+  // that finger is a clean index-only-up Blue/Red pose.
+  return fistHand.extendedCount <= 1 && openHand.extendedCount >= 3 && !indexOnlyUp(fistHand)
 }
 
 function isBlueRedClasp(ctx: MatchContext): boolean {
