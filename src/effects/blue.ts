@@ -1,9 +1,13 @@
 import { BaseTechniqueEffect, type EffectContext } from './types'
 
 /**
- * Gojo Blue: a blue sphere that pulls particles inward. Most particles form
- * a pulsing shell/orb dragged toward the core; a stream continually spirals
- * in from afar and is swallowed by the orb.
+ * Gojo Blue: a dense jagged sphere that pulls everything inward. The
+ * shell carries baked angular grain (spiky, not smooth) with
+ * limb-brightened shading, a stream spirals in from afar and is
+ * swallowed, and a small white-hot core sits at the centre. The whole
+ * orb breathes inward on a slow pulse.
+ *
+ * Segment shares: shell 55%, inflow 30%, core 15%.
  */
 export class BlueEffect extends BaseTechniqueEffect {
   readonly id = 'blue' as const
@@ -16,54 +20,82 @@ export class BlueEffect extends BaseTechniqueEffect {
   protected fillPattern(): void {
     for (let i = 0; i < this.pool.count; i++) {
       this.randomDirection(i)
-      this.segment[i] = i % 10 < 7 ? 0 : 1 // 0 = orb shell, 1 = inflow stream
+      const m = i % 20
+      this.segment[i] = m < 11 ? 0 : m < 17 ? 1 : 2 // 0 shell, 1 inflow, 2 core
+      if (this.segment[i] === 0) {
+        // Jagged radius baked from the direction (0.75..1.25), over pattern+3.
+        const i4 = i * 4
+        const g = 0.5 + 0.5 * Math.sin(this.pattern[i4] * 12.9 + this.pattern[i4 + 1] * 7.7) * Math.sin(this.pattern[i4 + 2] * 15.3 - this.pattern[i4] * 5.1)
+        this.pattern[i4 + 3] = 0.75 + 0.5 * g
+      }
     }
   }
 
   update(_dt: number, elapsed: number, ctx: EffectContext): void {
     const { pool, pattern, segment, seeds } = this
+    const t = ctx.reducedMotion ? 0 : elapsed
     const R = ctx.halfHeight
-    const rot = elapsed * 0.7
+    const rot = t * 0.6
     const cosR = Math.cos(rot)
     const sinR = Math.sin(rot)
-    const pulse = 1 - 0.16 * (0.5 + 0.5 * Math.sin(elapsed * 2.3))
+    const rotX = Math.sin(t * 0.4) * 0.35
+    const cosX = Math.cos(rotX)
+    const sinX = Math.sin(rotX)
+    const pulse = 1 - 0.12 * (0.5 + 0.5 * Math.sin(t * 2.1))
 
     for (let i = 0; i < pool.count; i++) {
       const i4 = i * 4
       const dx = pattern[i4]
       const dy = pattern[i4 + 1]
       const dz = pattern[i4 + 2]
-      const w = pattern[i4 + 3]
+      const seed = seeds[i]
+      const seg = segment[i]
       let x: number, y: number, z: number, r: number, g: number, b: number
 
-      if (segment[i] === 0) {
-        // Orb shell: radius ~0.22R..0.38R, breathing inward.
-        const radius = (0.22 + 0.16 * w) * R * pulse
-        const rx = dx * cosR - dz * sinR
-        const rz = dx * sinR + dz * cosR
-        x = rx * radius
-        y = dy * radius
-        z = rz * radius
-        const bright = 0.55 + 0.45 * seeds[i]
-        r = 0.25 * bright
-        g = 0.55 * bright
-        b = 1.1 * bright
-      } else {
+      if (seg === 1) {
         // Inflow: starts far out, spirals inward, brightens as swallowed.
-        const cycle = (seeds[i] + elapsed * 0.16) % 1
-        const radius = (1.05 - 0.8 * cycle) * R * 0.85
-        const swirl = cycle * 3.5 + elapsed * 0.7
+        const cycle = (seed + t * 0.14) % 1
+        const radius = (1.0 - 0.62 * cycle) * R * 0.8
+        const swirl = cycle * 3.5 + rot
         const cosS = Math.cos(swirl)
         const sinS = Math.sin(swirl)
-        const rx = dx * cosS - dz * sinS
-        const rz = dx * sinS + dz * cosS
-        x = rx * radius
+        x = (dx * cosS - dz * sinS) * radius
         y = dy * radius
+        z = (dx * sinS + dz * cosS) * radius
+        const bright = 0.08 + 0.34 * cycle
+        r = 0.3 * bright
+        g = 0.58 * bright
+        b = 1.08 * bright
+        pool.setTarget(i, x, y, z, r, g, b)
+        continue
+      }
+
+      const rx = dx * cosR - dz * sinR
+      const rz0 = dx * sinR + dz * cosR
+      const ry = dy * cosX - rz0 * sinX
+      const rz = dy * sinX + rz0 * cosX
+
+      if (seg === 0) {
+        // Jagged shell: baked grain × per-particle thickness, breathing in.
+        const radius = 0.44 * R * pattern[i4 + 3] * (0.86 + 0.24 * seed) * pulse
+        x = rx * radius
+        y = ry * radius
         z = rz * radius
-        const bright = 0.25 + cycle * 0.9
-        r = 0.2 * bright
-        g = 0.5 * bright
-        b = 1.0 * bright
+        const rim = 1 - Math.min(1, Math.abs(z) / Math.max(radius, 1e-6))
+        const bright = (0.2 + 0.22 * seed) * (0.4 + 1.1 * rim * rim)
+        r = 0.28 * bright
+        g = 0.56 * bright
+        b = 1.12 * bright
+      } else {
+        // Core: small, white-hot blue-white centre.
+        const throb = 0.1 + 0.015 * Math.sin(t * 5 + seed * 20)
+        const radius = throb * R * (0.4 + pattern[i4 + 3] * 0.7)
+        x = rx * radius
+        y = ry * radius
+        z = rz * radius
+        r = 0.75
+        g = 0.92
+        b = 1.25
       }
       pool.setTarget(i, x, y, z, r, g, b)
     }

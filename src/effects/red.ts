@@ -1,9 +1,13 @@
 import { BaseTechniqueEffect, type EffectContext } from './types'
 
 /**
- * Gojo Red: a red burst that pushes particles outward. Waves of particles
- * erupt from a white-hot core, decelerate as they fly out, and fade —
- * the mirror image of Blue's pull.
+ * Gojo Red: the mirror of Blue — a dense jagged sphere that pushes
+ * everything outward. The shell carries baked angular grain with
+ * animated spikes (radius shimmer per particle), streaks erupt from
+ * the shell and decelerate as they fly out cooling from white-orange
+ * to ember red, and a tight white-hot core throbs at the centre.
+ *
+ * Segment shares: shell 55%, outflow streaks 30%, core 15%.
  */
 export class RedEffect extends BaseTechniqueEffect {
   readonly id = 'red' as const
@@ -16,48 +20,81 @@ export class RedEffect extends BaseTechniqueEffect {
   protected fillPattern(): void {
     for (let i = 0; i < this.pool.count; i++) {
       this.randomDirection(i)
-      this.segment[i] = i % 10 < 8 ? 0 : 1 // 0 = burst stream, 1 = hot core
+      const m = i % 20
+      this.segment[i] = m < 11 ? 0 : m < 17 ? 1 : 2 // 0 shell, 1 outflow, 2 core
+      if (this.segment[i] === 0) {
+        // Jagged radius baked from the direction (0.75..1.25), over pattern+3.
+        const i4 = i * 4
+        const g = 0.5 + 0.5 * Math.sin(this.pattern[i4] * 12.9 + this.pattern[i4 + 1] * 7.7) * Math.sin(this.pattern[i4 + 2] * 15.3 - this.pattern[i4] * 5.1)
+        this.pattern[i4 + 3] = 0.75 + 0.5 * g
+      }
     }
   }
 
   update(_dt: number, elapsed: number, ctx: EffectContext): void {
     const { pool, pattern, segment, seeds } = this
+    const t = ctx.reducedMotion ? 0 : elapsed
     const R = ctx.halfHeight
-    const rot = elapsed * 0.35
+    const rot = t * 0.35
     const cosR = Math.cos(rot)
     const sinR = Math.sin(rot)
+    const rotX = Math.sin(t * 0.3) * 0.3
+    const cosX = Math.cos(rotX)
+    const sinX = Math.sin(rotX)
 
     for (let i = 0; i < pool.count; i++) {
       const i4 = i * 4
       const dx = pattern[i4]
       const dy = pattern[i4 + 1]
       const dz = pattern[i4 + 2]
-      const rx = dx * cosR - dz * sinR
-      const rz = dx * sinR + dz * cosR
+      const seed = seeds[i]
+      const seg = segment[i]
       let x: number, y: number, z: number, r: number, g: number, b: number
 
-      if (segment[i] === 0) {
-        // Burst wave: ease-out flight from core to ~0.6R, colour cools off.
-        const cycle = (seeds[i] + elapsed * 0.42) % 1
+      if (seg === 1) {
+        // Outflow streak: erupts from the shell, decelerates, cools off.
+        const cycle = (seed + t * 0.3) % 1
         const eased = 1 - Math.pow(1 - cycle, 3)
-        const radius = (0.06 + 0.58 * eased) * R
-        x = rx * radius
+        const radius = (0.3 + 0.55 * eased) * R * (0.75 + pattern[i4 + 3] * 0.4)
+        x = dx * radius
         y = dy * radius
-        z = rz * radius
+        z = dz * radius
         const heat = 1 - cycle
-        r = 1.15 * (0.45 + 0.55 * heat)
-        g = (0.12 + 0.5 * heat * heat) * (0.5 + 0.5 * heat)
-        b = 0.35 * heat * heat * heat
+        const bright = 0.25 + 0.55 * heat
+        r = 1.05 * bright
+        g = (0.14 + 0.42 * heat * heat) * bright * 2
+        b = 0.3 * heat * heat * heat * bright * 2
+        pool.setTarget(i, x, y, z, r, g, b)
+        continue
+      }
+
+      const rx = dx * cosR - dz * sinR
+      const rz0 = dx * sinR + dz * cosR
+      const ry = dy * cosX - rz0 * sinX
+      const rz = dy * sinX + rz0 * cosX
+
+      if (seg === 0) {
+        // Jagged shell with animated spikes along each particle's grain.
+        const spike = 1 + 0.1 * Math.sin(t * 2.3 + seed * 31)
+        const radius = 0.44 * R * pattern[i4 + 3] * (0.86 + 0.24 * seed) * spike
+        x = rx * radius
+        y = ry * radius
+        z = rz * radius
+        const rim = 1 - Math.min(1, Math.abs(z) / Math.max(radius, 1e-6))
+        const bright = (0.22 + 0.24 * seed) * (0.4 + 1.1 * rim * rim)
+        r = 1.08 * bright
+        g = (0.2 + 0.3 * rim) * bright
+        b = 0.16 * bright * rim
       } else {
         // Core: tight, throbbing, white-hot.
-        const throb = 0.09 + 0.02 * Math.sin(elapsed * 6 + seeds[i] * 20)
-        const radius = throb * R * (0.5 + pattern[i4 + 3])
+        const throb = 0.1 + 0.018 * Math.sin(t * 6 + seed * 20)
+        const radius = throb * R * (0.4 + pattern[i4 + 3] * 0.7)
         x = rx * radius
-        y = dy * radius
+        y = ry * radius
         z = rz * radius
         r = 1.3
-        g = 0.75
-        b = 0.55
+        g = 0.92
+        b = 0.68
       }
       pool.setTarget(i, x, y, z, r, g, b)
     }
