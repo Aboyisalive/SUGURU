@@ -20,6 +20,12 @@ import {
   morphWeight,
 } from '../src/effects/transition.ts'
 import {
+  FIST_CORE_RADIUS_FRACTION,
+  FIST_STREAM_MAX_RADIUS_FRACTION,
+  fistCoreTarget,
+  fistStreamTarget,
+} from '../src/effects/fistMath.ts'
+import {
   SHOOTING_ACTIVE_SECONDS,
   SHOOTING_PERIOD_SECONDS,
   IDLE_LAYERS,
@@ -187,21 +193,30 @@ describe('matchers', () => {
     assert.equal(config('red').matcher(right), false)
   })
 
-  it('Blue+Red clasp is a right fist on an open left hand, wrists close', () => {
+  it('fist close is any closed fist (single hand, or clasp fist-over-open)', () => {
+    const matcher = config('blue-red').matcher
+    // The classic Blue+Red clasp: right fist on open left hand, wrists close.
     const clasp = {
-      hands: [
-        extractFeature(fist([0.42, 0.6]), 'Right', 0)!,
-        extractFeature(openUp([0.5, 0.65]), 'Left', 1)!,
-      ],
+      hands: [extractFeature(fist([0.42, 0.6]), 'Right', 0)!, extractFeature(openUp([0.5, 0.65]), 'Left', 1)!],
     }
-    assert.equal(config('blue-red').matcher(clasp), true)
+    assert.equal(matcher(clasp), true)
+    // A single closed fist, either hand, anywhere in frame.
+    assert.equal(matcher({ hands: [extractFeature(fist([0.5, 0.6]), 'Right', 0)!] }), true)
+    assert.equal(matcher({ hands: [extractFeature(fist([0.5, 0.6]), 'Left', 0)!] }), true)
+    assert.equal(matcher({ hands: [extractFeature(fist([0.5, 0.6]), 'Unknown', 0)!] }), true)
+    // Fist beside an open hand (not clasped) still counts — the fist is the sign.
     const apart = {
-      hands: [
-        extractFeature(fist([0.2, 0.6]), 'Right', 0)!,
-        extractFeature(openUp([0.7, 0.65]), 'Left', 1)!,
-      ],
+      hands: [extractFeature(fist([0.2, 0.6]), 'Right', 0)!, extractFeature(openUp([0.7, 0.65]), 'Left', 1)!],
     }
-    assert.equal(config('blue-red').matcher(apart), false)
+    assert.equal(matcher(apart), true)
+    // Open hands / a raised index are not a fist.
+    assert.equal(matcher({ hands: [extractFeature(openUp([0.4, 0.75]), 'Right', 0)!] }), false)
+    assert.equal(matcher({ hands: [extractFeature(indexUp(), 'Right', 0)!] }), false)
+    // And a fist does not trip the finger-up techniques it precedes in priority.
+    const fistCtx = { hands: [extractFeature(fist([0.5, 0.6]), 'Right', 0)!] }
+    for (const id of ['blue', 'red', 'gojo-domain', 'sukuna-domain']) {
+      assert.equal(config(id).matcher(fistCtx), false, id)
+    }
   })
 
   it('Sukuna domain: grouped fingertips; Gojo domain: interleaved', () => {
@@ -396,6 +411,67 @@ describe('idle star point style (sharp stars, soft forms)', () => {
     assert.ok(Math.abs(out.b - early) > 0.02, `no twinkle: ${early} -> ${out.b}`)
     // Reused out-object contract.
     assert.equal(idleStarTarget(0, 0, 0, 0.5, 0, 0, 0, halfWidth, halfHeight, 14, out), out)
+  })
+})
+
+describe('fist-clasp convergence targets', () => {
+  const out = { x: 0, y: 0, z: 0, r: 0, g: 0, b: 0 }
+
+  it('core targets all land near centre, densest + brightest at the middle', () => {
+    const halfHeight = 8
+    const coreR = FIST_CORE_RADIUS_FRACTION * halfHeight
+    let maxRadius = 0
+    let radiusSum = 0
+    let n = 0
+    for (let k = 0; k < 200; k++) {
+      const hash = k / 199
+      // Deterministic pseudo-directions on the sphere.
+      const theta = hash * Math.PI * 2 * 7
+      const uy = (k % 17) / 8 - 1
+      const ring = Math.sqrt(Math.max(0, 1 - uy * uy))
+      for (const t of [0, 3.7]) {
+        fistCoreTarget(ring * Math.cos(theta), uy, ring * Math.sin(theta), hash, (k % 13) / 13, t, halfHeight, out)
+        const radius = Math.hypot(out.x, out.y, out.z)
+        maxRadius = Math.max(maxRadius, radius)
+        radiusSum += radius
+        n++
+        assert.ok(Number.isFinite(out.x + out.y + out.z + out.r + out.g + out.b))
+      }
+    }
+    // Every core particle within the core radius (+5% wobble) of centre...
+    assert.ok(maxRadius <= coreR * 1.06, `core max radius ${maxRadius} vs core ${coreR}`)
+    // ...concentrated inward (mean well inside the core disc), not a shell.
+    assert.ok(radiusSum / n < coreR * 0.55, `core mean radius ${radiusSum / n}`)
+    // Brightness rises toward the middle; the very centre merges to
+    // near-white (Blue + Red white-hot), balanced across channels.
+    fistCoreTarget(-1, 0, 0, 1, 0, 0, halfHeight, out)
+    const edge = { ...out }
+    fistCoreTarget(-1, 0, 0, 0, 0, 0, halfHeight, out)
+    assert.ok(out.b > edge.b, `centre ${out.b} should beat edge ${edge.b}`)
+    assert.ok(Math.min(out.r, out.g, out.b) > Math.max(out.r, out.g, out.b) * 0.8, 'centre should be near-white')
+    // NaN inputs stay finite; reused out-object identity.
+    fistCoreTarget(0, 1, 0, Number.NaN, 0.5, 1, halfHeight, out)
+    assert.ok(Number.isFinite(out.x + out.r))
+    assert.equal(fistCoreTarget(1, 0, 0, 0.5, 0.5, 0, halfHeight, out), out)
+  })
+
+  it('stream targets spiral from the wide field into the core over their cycle', () => {
+    const halfHeight = 8
+    const maxR = FIST_STREAM_MAX_RADIUS_FRACTION * halfHeight
+    const radiusAt = (seed: number, t: number): number => {
+      fistStreamTarget(0.98, 0.2, 0, seed, true, t, halfHeight, out) // ~unit direction
+      return Math.hypot(out.x, out.y, out.z)
+    }
+    const start = radiusAt(0, 0)
+    const mid = radiusAt(0.5, 0)
+    const end = radiusAt(0.99, 0)
+    assert.ok(start > maxR * 0.8, `stream start ${start} near max ${maxR}`)
+    assert.ok(mid > end && mid < start, `stream should converge monotonically: ${start} > ${mid} > ${end}`)
+    assert.ok(end <= FIST_CORE_RADIUS_FRACTION * halfHeight * 1.25, `stream end ${end} should reach the core`)
+    for (let k = 0; k <= 20; k++) {
+      assert.ok(radiusAt(k / 20, 1.3) <= maxR * 1.001, `stream seed ${k / 20} exceeds max radius`)
+    }
+    assert.equal(fistStreamTarget(1, 0, 0, 0.5, false, 0, halfHeight, out), out)
   })
 })
 
@@ -650,6 +726,20 @@ describe('GestureDetector', () => {
     assert.equal(d.update(blue(), 760).candidate?.progress, 0)
     assert.equal(d.update(blue(), 1009).technique, 'idle')
     assert.equal(d.update(blue(), 1010).technique, 'blue')
+  })
+
+  it('converges on a held fist after 300ms and disperses on release', () => {
+    const d = new GestureDetector()
+    const closed = () => tracked([fist([0.5, 0.65])], ['Right'])
+    const none = () => tracked([], [])
+
+    assert.equal(d.update(closed(), 0).candidate?.id, 'blue-red')
+    assert.equal(d.update(closed(), 299).technique, 'idle')
+    assert.equal(d.update(closed(), 300).technique, 'blue-red')
+    // Release grace (300ms): fist gone at 400, still converged until 700.
+    assert.equal(d.update(none(), 400).technique, 'blue-red')
+    assert.equal(d.update(none(), 699).technique, 'blue-red')
+    assert.equal(d.update(none(), 700).technique, 'idle')
   })
 
   it('fires Hollow Purple once on a fast thumb flick, not twice', () => {

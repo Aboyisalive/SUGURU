@@ -266,35 +266,20 @@ function isFist(hand: HandFeature): boolean {
   return hand.extendedCount === 0
 }
 
-function isOpenHand(hand: HandFeature): boolean {
-  return hand.extendedCount >= 3
-}
-
 const matchers: Record<string, Matcher> = {
   // Gojo Blue: right hand, one finger raised (pointing up).
   blue: ({ hands }) => hands.some((h) => isRightHand(h.handedness) && indexOnlyUp(h)),
   // Gojo Red: left hand, one finger raised (pointing up).
   red: ({ hands }) => hands.some((h) => isLeftHand(h.handedness) && indexOnlyUp(h)),
-  // Blue+Red clasped: hands together (wrists close); the right-labelled
-  // hand is the closed fist on top of the open left hand.
-  'blue-red': (ctx) => {
-    if (ctx.hands.length < 2 || wristGap(ctx) > 1.3) return false
-    const [a, b] = ctx.hands
-    const byLabel = (x: HandFeature, y: HandFeature) => {
-      if (isRightHand(x.handedness) && isLeftHand(y.handedness)) return [x, y] as const
-      if (isRightHand(y.handedness) && isLeftHand(x.handedness)) return [y, x] as const
-      return null
-    }
-    const labelled = byLabel(a, b)
-    if (labelled) {
-      const [right, left] = labelled
-      return isFist(right) && isOpenHand(left)
-    }
-    // Labels unknown: fall back to geometry — topmost wrist is the fist.
-    const top = a.wrist.y <= b.wrist.y ? a : b
-    const bottom = top === a ? b : a
-    return isFist(top) && isOpenHand(bottom)
-  },
+  // Fist close: any closed fist. This covers both the single-hand
+  // closed fist and the Blue+Red clasp (fist over the open hand — the
+  // clasp's top hand is a fist, so one test subsumes the old
+  // wrists-close check). While held, the pool converges to a singular
+  // central point (see effects/fist.ts); release disperses to idle.
+  // No other technique uses a fist, so this cannot preempt them: the
+  // config walk hits blue-red first, but Blue/Red/domains all require
+  // extended fingers a fist by definition lacks.
+  'blue-red': ({ hands }) => hands.some(isFist),
   // Sukuna domain: palms pressed together — both hands fingers-up, wrists
   // close, centres nearly aligned, fingertips grouped per hand (not alternating).
   'sukuna-domain': (ctx) => {

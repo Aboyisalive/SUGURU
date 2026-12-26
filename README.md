@@ -30,10 +30,13 @@ design and its own implementation throughout.
 ## Layout & techniques
 
 The main screen is a full black canvas. At idle the shared particle pool
-is in free motion: every particle owns a velocity and drifts through a
+is a sparse dispersed starfield: tiny hard-edged star points of varied
+brightness (subtle twinkle) floating through depth — no centre
+accumulation. Every particle owns a velocity and drifts through a
 slow curl-like flow field (plus its own small bias), spread through depth
 with wrapping at the edges — calm, continuous swirling you can see within
-a couple of seconds. Behind it, very faint, sit a nebula haze, an
+a couple of seconds. Gathering to a central point happens only while a
+closed fist / Blue+Red clasp is held. Behind it, very faint, sit a nebula haze, an
 occasional subtle shooting star, and a gentle camera sway that follows
 your hand (or the pointer). When a technique activates the moving
 particles flow straight into the effect shape (the pool eases between
@@ -47,7 +50,7 @@ over it (toggle with **Hide camera**, bottom-left).
 | --- | --- |
 | Right hand, one finger up | Gojo **Cursed Technique Lapse: Blue** — orb pulling particles inward |
 | Left hand, one finger up | Gojo **Reverse Cursed Technique: Red** — burst pushing particles outward |
-| Hands clasped (right fist on open left hand, wrists together) | Gojo **Lapse: Blue + Reversal: Red** — side by side (unmerged) |
+| Closed fist (one hand, or fist clasped over the open hand) | Gojo **Lapse: Blue + Reversal: Red** — the whole field converges to one dense bright point at centre (Blue + Red inflow merging white-hot); release disperses back to the starfield |
 | Thumb touching middle fingertip, then flick apart | Gojo **Secret Technique: Hollow Purple** — fires on the flick release, not the pose |
 | One hand, index + middle crossed, ring + pinky curled | Gojo **Domain Expansion: Infinite Void** — full-canvas void |
 | Interlaced hands, fingers up | Gojo **Domain Expansion: Infinite Void** (alternative trigger) — full-canvas void |
