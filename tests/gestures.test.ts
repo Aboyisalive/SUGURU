@@ -156,10 +156,14 @@ const pinchHand = (wrist: readonly [number, number] = [0.4, 0.75]) => {
  * index+ring+pinky curled; thumbTip displaced dx from the middle tip.
  * dx=0 is the touching arm pose, dx~0.28 the flicked-away pose.
  */
-function purpleHandAt(dx: number, extended: readonly [boolean, boolean, boolean, boolean] = [false, true, false, false]): Pt[] {
-  const probe = makeHand({ extended: [false, true, false, false] })
+function purpleHandAt(
+  dx: number,
+  extended: readonly [boolean, boolean, boolean, boolean] = [false, true, false, false],
+  wrist: readonly [number, number] = [0.4, 0.75],
+): Pt[] {
+  const probe = makeHand({ wrist, extended: [false, true, false, false] })
   const tip = probe[12]
-  return makeHand({ extended, thumbTip: [tip.x + dx, tip.y] })
+  return makeHand({ wrist, extended, thumbTip: [tip.x + dx, tip.y] })
 }
 function purpleTouching(handedness: Handedness = 'Right') {
   return tracked([purpleHandAt(0)], [handedness])
@@ -1167,6 +1171,22 @@ describe('GestureDetector', () => {
       for (const e of out.events) events.push(e.kind)
     }
     assert.deepEqual(events, ['purple'])
+  })
+
+  it('Hollow Purple: hand centre outside the frame margins cannot arm or fire', () => {
+    const d = new GestureDetector()
+    const events: string[] = []
+    // Wrist x=0.02 puts the hand centre at x~0.03, outside the 0.05 margin.
+    const edgeTouch = () => tracked([purpleHandAt(0, [false, true, false, false], [0.02, 0.75])], ['Right'])
+    const edgeFlick = () => tracked([purpleHandAt(0.28, [false, true, false, false], [0.02, 0.75])], ['Right'])
+    let out = d.update(edgeTouch(), 1000)
+    for (let t = 1016; t <= 1320; t += 16) out = d.update(edgeTouch(), t)
+    for (const t of [1336, 1352, 1368]) {
+      out = d.update(edgeFlick(), t)
+      for (const e of out.events) events.push(e.kind)
+    }
+    assert.deepEqual(events, [])
+    assert.equal(out.technique, 'idle')
   })
 
   it('fires Getsuga on a sideways two-finger swing', () => {
