@@ -29,13 +29,17 @@ design and its own implementation throughout.
 
 ## Layout & techniques
 
-The main screen is a full black canvas with a shared particle starfield at
-idle — three depth layers of drifting, twinkling stars over a faint nebula,
-with a gentle camera sway that follows your hand (or the pointer) — and a
-periodic shooting star. That ambience fades down while a technique is
-active, and freezes under `prefers-reduced-motion`. A recognized hand sign
-morphs the particle pool into a technique; releasing the sign returns it
-to the starfield. The webcam sits
+The main screen is a full black canvas. At idle the shared particle pool
+is in free motion: every particle owns a velocity and drifts through a
+slow curl-like flow field (plus its own small bias), spread through depth
+with wrapping at the edges — calm, continuous swirling you can see within
+a couple of seconds. Behind it, very faint, sit a nebula haze, an
+occasional subtle shooting star, and a gentle camera sway that follows
+your hand (or the pointer). When a technique activates the moving
+particles flow straight into the effect shape (the pool eases between
+targets, and idle resumes from the pool's live positions), and the
+backdrop ambience fades down. Under `prefers-reduced-motion` the field
+freezes static. The webcam sits
 in a small PiP in the bottom-right corner with only the hand skeleton drawn
 over it (toggle with **Hide camera**, bottom-left).
 
@@ -49,7 +53,7 @@ over it (toggle with **Hide camera**, bottom-left).
 | Interlaced hands, fingers up | Gojo **Domain Expansion: Infinite Void** (alternative trigger) — full-canvas void |
 | Palms pressed together, fingertips up | Sukuna **Domain Expansion: Malevolent Shrine** — shrine silhouette |
 | One hand, two fingers horizontal, then swing | Ichigo **Getsuga Tenshō** — slash along the hand's path |
-| No hand / at rest | **Cursed Energy** — layered idle starfield |
+| No hand / at rest | **Cursed Energy** — free-flowing idle particles |
 | Naruto (Rasengan / Rasen Shuriken) | **Stubs** — effects exist, gestures disabled in config |
 
 Per-technique glow (the pool material's size/opacity/colour multiplier,
@@ -137,7 +141,7 @@ src/
     pool.ts           THE shared 14k particle pool (idle starfield lives here)
     types.ts          ParticleEffect interface: init / update(dt) / dispose
     glow.ts           per-technique glow strength → material params + damping
-    idle.ts           layered starfield idle behaviour
+    idle.ts           free-flowing idle particles (own velocities + flow field)
     idleLayers.ts     pure idle math: depth layers, wrapping, shooting stars
     ambientBackdrop.ts faint nebula + shooting-star layer behind the pool
     blue.ts red.ts blueRed.ts purple.ts
@@ -163,8 +167,9 @@ Camera/tracking quality can't be verified headlessly — please check:
 - Sukuna shrine pose vs Gojo domain: crossed index+middle on one hand
   (primary; check the debug panel's `crossed:` flag), interlaced hands as
   the alternative — and that uncrossed parallel fingers don't trigger it
-- Idle ambience: layered drift, nebula, occasional shooting star, camera
-  sway following your hand — and that it all dims under a technique and
+- Idle motion: particles visibly drifting/swirling within 2–3s (not a
+  static starfield), faint nebula/shooting star behind, camera sway
+  following your hand — and that it all dims under a technique and
   freezes with `prefers-reduced-motion` enabled
 - Getsuga swing: two fingers sideways, held, then swung
 - Frame rate (shown bottom-left) on your machine
