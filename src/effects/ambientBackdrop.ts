@@ -2,7 +2,7 @@ import * as THREE from 'three'
 import { spriteTexture } from './pool'
 import { shootingStarPose, wrapToRange, type ShootingStarPose } from './idleLayers'
 
-const NEBULA_COUNT = 72
+const NEBULA_COUNT = 48
 const SHOOTING_TRAIL = 26
 /** Faint indigo/teal/violet tints (multiplied by material opacity). */
 const NEBULA_TINTS: ReadonlyArray<readonly [number, number, number]> = [
@@ -13,8 +13,10 @@ const NEBULA_TINTS: ReadonlyArray<readonly [number, number, number]> = [
 ]
 
 /**
- * Ambient-only backdrop that sits behind the shared particle pool:
- * faint coloured nebula motes plus an occasional shooting star.
+ * Secondary ambient backdrop behind the shared particle pool: very
+ * faint coloured nebula motes plus an occasional subtle shooting
+ * star. Deliberately understated — the idle pool's own particle
+ * motion is the show; this only adds depth haze behind it.
  *
  * Separate from the pool on purpose — techniques morph the pool, so
  * this layer's `level` (1 at idle, damped toward ~0.1 under a
@@ -50,7 +52,7 @@ export class AmbientBackdrop {
       this.nebulaBase[i4 + 2] = -14 + Math.random() * 9 // z: -14..-5
       this.nebulaBase[i4 + 3] = Math.random() // phase / drift jitter
       const tint = NEBULA_TINTS[i % NEBULA_TINTS.length]
-      const dim = 0.3 + Math.random() * 0.25
+      const dim = 0.18 + Math.random() * 0.18
       colors[i3] = tint[0] * dim
       colors[i3 + 1] = tint[1] * dim
       colors[i3 + 2] = tint[2] * dim
@@ -58,11 +60,11 @@ export class AmbientBackdrop {
     this.nebulaGeometry.setAttribute('position', new THREE.BufferAttribute(this.nebulaPositions, 3))
     this.nebulaGeometry.setAttribute('color', new THREE.BufferAttribute(colors, 3))
     this.nebulaMaterial = new THREE.PointsMaterial({
-      size: 11,
+      size: 13,
       map: spriteTexture(),
       vertexColors: true,
       transparent: true,
-      opacity: 0.06,
+      opacity: 0.035,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       sizeAttenuation: true,
@@ -75,7 +77,7 @@ export class AmbientBackdrop {
     this.shootingGeometry.setAttribute('position', new THREE.BufferAttribute(this.shootingPositions, 3))
     this.shootingGeometry.setAttribute('color', new THREE.BufferAttribute(this.shootingColors, 3))
     this.shootingMaterial = new THREE.PointsMaterial({
-      size: 0.17,
+      size: 0.14,
       map: spriteTexture(),
       vertexColors: true,
       transparent: true,
@@ -114,11 +116,11 @@ export class AmbientBackdrop {
       pos[i3 + 2] = z
     }
     this.nebulaGeometry.attributes.position!.needsUpdate = true
-    this.nebulaMaterial.opacity = 0.06 * level
+    this.nebulaMaterial.opacity = 0.035 * level
 
     const pose = shootingStarPose(elapsed, halfWidth, halfHeight, this.shootingPose)
     const visible = pose.active && !reducedMotion
-    const intensity = visible ? pose.intensity * level : 0
+    const intensity = visible ? pose.intensity * level * 0.7 : 0
     for (let j = 0; j < SHOOTING_TRAIL; j++) {
       const j3 = j * 3
       const behind = j * 0.09
@@ -133,7 +135,7 @@ export class AmbientBackdrop {
     }
     this.shootingGeometry.attributes.position!.needsUpdate = true
     this.shootingGeometry.attributes.color!.needsUpdate = true
-    this.shootingMaterial.opacity = 0.95 * level
+    this.shootingMaterial.opacity = 0.8 * level
   }
 
   dispose(): void {

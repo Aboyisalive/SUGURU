@@ -1,8 +1,15 @@
 /**
- * Pure math for the idle ambience: star depth layers, coordinate
- * wrapping, and the shooting-star schedule. No Three/DOM imports, so
- * this is unit-testable and the render loop can call it with scalars
- * and a reused output object — nothing allocated per frame.
+ * Pure math for the idle ambience: the particle flow field, depth
+ * layers, coordinate wrapping, and the shooting-star schedule. No
+ * Three/DOM imports, so this is unit-testable and the render loop can
+ * call it with scalars and a reused output object — nothing allocated
+ * per frame.
+ *
+ * Idle motion model: particles live in normalized screen space
+ * (x ∈ [-1.35, 1.35], y ∈ [-1.25, 1.25], roughly view half-extents)
+ * with a world z depth. Each particle owns a persistent velocity that
+ * relaxes toward a curl-like flow field (below) plus its own small
+ * constant drift bias, so the field visibly swirls and evolves.
  */
 
 export interface IdleLayer {
@@ -21,9 +28,9 @@ export interface IdleLayer {
  * sweep past faster — the classic depth-of-field starfield feel.
  */
 export const IDLE_LAYERS: readonly IdleLayer[] = [
-  { z: -14, driftX: 0.06, driftY: 0.015, brightness: 0.55 },
-  { z: -5, driftX: 0.14, driftY: -0.03, brightness: 0.8 },
-  { z: 3, driftX: 0.3, driftY: -0.06, brightness: 1.25 },
+  { z: -11, driftX: 0.06, driftY: 0.015, brightness: 0.55 },
+  { z: -4.5, driftX: 0.14, driftY: -0.03, brightness: 0.8 },
+  { z: 2.5, driftX: 0.3, driftY: -0.06, brightness: 1.25 },
 ]
 
 /** Layer mix by particle fraction: mostly far, a sparse bright near layer. */
@@ -47,8 +54,59 @@ export function wrapToRange(value: number, range: number): number {
   return w - range
 }
 
-/** Shooting stars: one every PERIOD seconds, visible for ACTIVE seconds. */
-export const SHOOTING_PERIOD_SECONDS = 11
+/** Normalized-space bounds: particles wrap/respawn at these edges. */
+export const IDLE_BOUND_X = 1.35
+export const IDLE_BOUND_Y = 1.25
+/** World z depth range for idle particles (camera at z=14). */
+export const IDLE_Z_MIN = -13
+export const IDLE_Z_MAX = 4
+
+export interface FlowVelocity {
+  u: number
+  v: number
+}
+
+/**
+ * Curl-like flow field in normalized space: the curl of a stream
+ * function ψ(nx,ny,t) built from layered travelling sine waves, so the
+ * 2D flow is (analytically) incompressible — particles swirl and shear
+ * instead of bunching up. Output is in normalized units/sec, scaled so
+ * typical speeds are ~0.04–0.08/s (≈25–50 px/s on a desktop canvas:
+ * clearly alive within a couple of seconds, still calm). The field
+ * itself evolves slowly (0.19–0.31 rad/s phase drift). Pass a reused
+ * `out` in the render loop.
+ */
+export function flowVelocity(
+  nx: number,
+  ny: number,
+  t: number,
+  out: FlowVelocity = { u: 0, v: 0 },
+): FlowVelocity {
+  // ψ = sin(2.2·ny + 0.23t) + 0.7·sin(3.1·nx − 0.19t + 1.7)
+  //     + 0.5·sin(3.01·(nx+ny) + 0.31t);  u = ∂ψ/∂ny, v = −∂ψ/∂nx.
+  const c1 = Math.cos(2.2 * ny + 0.23 * t)
+  const c2 = Math.cos(3.1 * nx - 0.19 * t + 1.7)
+  const c3 = Math.cos(3.01 * (nx + ny) + 0.31 * t)
+  const scale = 0.022
+  out.u = (2.2 * c1 + 1.505 * c3) * scale
+  out.v = (-2.17 * c2 - 1.505 * c3) * scale
+  return out
+}
+
+/**
+ * Brightness by depth: nearer particles (large z) are brighter, far
+ * ones dimmer — the opacity companion to size attenuation, which
+ * already makes near particles larger on screen. Normalized to 1 at
+ * z=0, clamped so extremes stay subtle.
+ */
+export function depthBrightness(z: number, cameraZ: number): number {
+  const ds = (cameraZ - z) / cameraZ
+  if (!(ds > 0.05)) return 1.35
+  return Math.min(1.35, Math.max(0.45, 1 / ds))
+}
+
+/** Shooting stars (subtle backdrop accent): one every PERIOD seconds. */
+export const SHOOTING_PERIOD_SECONDS = 15
 export const SHOOTING_ACTIVE_SECONDS = 1.3
 
 export interface ShootingStarPose {

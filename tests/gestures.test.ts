@@ -15,6 +15,8 @@ import {
   SHOOTING_ACTIVE_SECONDS,
   SHOOTING_PERIOD_SECONDS,
   IDLE_LAYERS,
+  depthBrightness,
+  flowVelocity,
   idleLayerForIndex,
   shootingStarPose,
   wrapToRange,
@@ -341,6 +343,47 @@ describe('idle ambience math', () => {
     for (let i = 0; i < 14000; i++) counts[idleLayerForIndex(i)]++
     assert.ok(counts[0] > counts[1] && counts[1] > counts[2], `mix ${counts}`)
     assert.equal(idleLayerForIndex(42), idleLayerForIndex(42)) // deterministic
+  })
+
+  it('flow field is bounded, alive (nonzero, varying), and calm', () => {
+    const out = { u: 0, v: 0 }
+    let maxSpeed = 0
+    let moving = 0
+    const samples: Array<readonly [number, number]> = []
+    for (let gx = -1.2; gx <= 1.2; gx += 0.24) {
+      for (let gy = -1.1; gy <= 1.1; gy += 0.22) {
+        flowVelocity(gx, gy, 3.7, out)
+        const sp = Math.hypot(out.u, out.v)
+        maxSpeed = Math.max(maxSpeed, sp)
+        if (sp > 0.02) moving++
+        samples.push([out.u, out.v] as const)
+        assert.ok(Number.isFinite(out.u) && Number.isFinite(out.v))
+      }
+    }
+    // Calm: nowhere faster than 0.12 normalized units/s (~70px/s peak).
+    assert.ok(maxSpeed <= 0.12, `max flow speed ${maxSpeed}`)
+    // Alive: most of the field is moving at a clearly visible rate.
+    assert.ok(moving > samples.length / 2, `${moving}/${samples.length} samples moving`)
+    // It swirls rather than blowing one way: signs occur in all quadrants.
+    assert.ok(samples.some(([u, v]) => u > 0.01 && v > 0.01))
+    assert.ok(samples.some(([u, v]) => u < -0.01 && v < -0.01))
+    assert.ok(samples.some(([u, v]) => u > 0.01 && v < -0.01))
+    assert.ok(samples.some(([u, v]) => u < -0.01 && v > 0.01))
+    // And it evolves with time (same point, different velocity).
+    const a = flowVelocity(0.3, -0.4, 0)
+    const b = flowVelocity(0.3, -0.4, 10)
+    assert.ok(Math.abs(a.u - b.u) + Math.abs(a.v - b.v) > 0.01)
+    // Reused out-object contract (render loop allocates nothing).
+    assert.equal(flowVelocity(0, 0, 0, out), out)
+  })
+
+  it('depth brightness: near brighter than far, 1 at z=0, clamped', () => {
+    assert.equal(depthBrightness(0, 14), 1)
+    assert.ok(depthBrightness(4, 14) > 1)
+    assert.ok(depthBrightness(-13, 14) < 0.6)
+    assert.ok(depthBrightness(4, 14) > depthBrightness(-5, 14))
+    assert.ok(depthBrightness(-5, 14) > depthBrightness(-13, 14))
+    assert.equal(depthBrightness(99, 14), 1.35) // degenerate depth clamps
   })
 
   it('wrapToRange keeps values in [-range, range] and is identity inside', () => {
