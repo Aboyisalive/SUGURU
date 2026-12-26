@@ -27,4 +27,11 @@ export interface TechniqueDefinition {
    * Held techniques (undefined) stay until their gesture is released.
    */
   durationSeconds?: number
+  /**
+   * Glow/bloom-equivalent strength for this technique (material size,
+   * opacity, colour multiplier are derived from it — see
+   * src/effects/glow.ts). Purple is the hottest (~4), domains and
+   * Blue/Red sit ~2–2.5, idle is neutral (1).
+   */
+  glowStrength: number
 }

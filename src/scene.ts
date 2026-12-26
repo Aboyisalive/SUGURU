@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { createTechniques, ParticlePool, type EffectContext, type ParticleEffect } from './effects'
+import { dampGlowStrength } from './effects/glow'
 import { TECHNIQUES } from './techniques/registry'
 import type { TechniqueId } from './techniques/types'
 
@@ -27,6 +28,8 @@ export class Scene {
 
   private active: ParticleEffect
   private activeAge = 0
+  /** Live (damped) glow strength, eased toward the active technique's target. */
+  private glowStrength = TECHNIQUES.idle.glowStrength
 
   /** Getsuga slash path in world coords, fed to the active technique. */
   private slashPath: ReadonlyArray<{ x: number; y: number }> | null = null
@@ -119,6 +122,10 @@ export class Scene {
         slashAge: this.slashAge,
       }
       this.active.update(dt, this.elapsed, ctx)
+      // Per-technique glow: ease the live strength toward the active
+      // technique's target so brightness/size never pop on a switch.
+      this.glowStrength = dampGlowStrength(this.glowStrength, TECHNIQUES[this.active.id].glowStrength, dt)
+      this.pool.setGlowStrength(this.glowStrength)
       const rate = this.active.id === 'idle' ? 1.6 : 4.5
       this.pool.update(dt, rate)
       this.renderer.render(this.threeScene, this.camera)

@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { BASE_PARTICLE_SIZE, glowMaterialState, type GlowMaterialState } from './glow'
 
 /** Soft round sprite so points look like glowing motes, not squares. */
 let sharedSprite: THREE.Texture | null = null
@@ -45,6 +46,8 @@ export class ParticlePool {
 
   private readonly geometry: THREE.BufferGeometry
   private readonly material: THREE.PointsMaterial
+  /** Reused scratch for glow mapping — setGlowStrength allocates nothing. */
+  private readonly glowScratch: GlowMaterialState = { size: 0, opacity: 0, colorScale: 0 }
 
   constructor(count = 14000) {
     this.count = count
@@ -72,11 +75,11 @@ export class ParticlePool {
     this.geometry.setAttribute('color', new THREE.BufferAttribute(this.colors, 3))
 
     this.material = new THREE.PointsMaterial({
-      size: 0.16,
+      size: BASE_PARTICLE_SIZE,
       map: spriteTexture(),
       vertexColors: true,
       transparent: true,
-      opacity: 0.95,
+      opacity: 0.95, // == glowMaterialState(1); setGlowStrength drives it from there
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       sizeAttenuation: true,
@@ -95,6 +98,19 @@ export class ParticlePool {
     this.targetColors[i3] = r
     this.targetColors[i3 + 1] = g
     this.targetColors[i3 + 2] = b
+  }
+
+  /**
+   * Drives the material's size/opacity/colour multiplier from a glow
+   * strength (the bloom-equivalent; see glow.ts). The scene damps the
+   * strength value itself, so this just applies the current frame's
+   * value — no allocation, no popping.
+   */
+  setGlowStrength(strength: number): void {
+    const s = glowMaterialState(strength, this.glowScratch)
+    this.material.size = s.size
+    this.material.opacity = s.opacity
+    this.material.color.setScalar(s.colorScale)
   }
 
   /**

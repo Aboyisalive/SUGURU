@@ -1,0 +1,55 @@
+/**
+ * Per-technique glow intensity.
+ *
+ * There is no post-processing bloom pass in the scene, so glow is done
+ * the cheap equivalent way: the shared particle material's size,
+ * opacity, and colour multiplier are driven by a per-technique
+ * "strength" (registry `glowStrength`: Purple 4, Blue/Red/domains
+ * ~2–2.5, idle 1). The scene damps the live strength toward the active
+ * technique's target each frame, so transitions ease instead of pop.
+ *
+ * Pure math (no Three/DOM) so it is unit-testable. Callers in the render
+ * loop pass a preallocated `out` object — nothing is allocated per frame.
+ */
+
+/** Particle size at glow strength 1 (the pool's original size). */
+export const BASE_PARTICLE_SIZE = 0.16
+
+/** Exponential approach rate (per second) for glow-strength changes. */
+export const GLOW_LERP_RATE = 3.5
+
+export interface GlowMaterialState {
+  size: number
+  opacity: number
+  /** Multiplier applied to vertex colours via material colour (>1 = hotter). */
+  colorScale: number
+}
+
+export function clampGlowStrength(strength: number): number {
+  if (!Number.isFinite(strength)) return 1
+  return Math.min(Math.max(strength, 0.4), 5)
+}
+
+/**
+ * Map a glow strength to material parameters. At strength 1 this
+ * reproduces the pool's original look (size 0.16, opacity 0.95, neutral
+ * colour). Size grows with sqrt(strength) so Purple (4) is 2× idle, not
+ * 4× — bright without swallowing the technique's shape.
+ */
+export function glowMaterialState(strength: number, out: GlowMaterialState = { size: 0, opacity: 0, colorScale: 0 }): GlowMaterialState {
+  const s = clampGlowStrength(strength)
+  out.size = BASE_PARTICLE_SIZE * Math.sqrt(s)
+  out.opacity = Math.min(1.15, 0.87 + 0.08 * s)
+  out.colorScale = 0.75 + 0.25 * s
+  return out
+}
+
+/**
+ * One damp step toward the target strength: exponential approach, never
+ * overshoots, frame-rate independent. dt <= 0 leaves the value unchanged.
+ */
+export function dampGlowStrength(current: number, target: number, dt: number, rate: number = GLOW_LERP_RATE): number {
+  if (!(dt > 0)) return current
+  const k = 1 - Math.exp(-dt * rate)
+  return current + (target - current) * k
+}

@@ -10,6 +10,7 @@ import {
   indexMiddleCrossed,
 } from '../src/gestures.ts'
 import { TECHNIQUES } from '../src/techniques/registry.ts'
+import { BASE_PARTICLE_SIZE, clampGlowStrength, dampGlowStrength, glowMaterialState } from '../src/effects/glow.ts'
 
 /**
  * Synthetic-landmark tests for the gesture classifier. Hands are built
@@ -277,6 +278,47 @@ describe('technique titles (full HUD names)', () => {
     assert.equal(TECHNIQUES['gojo-domain'].label, 'Domain Expansion: Infinite Void')
     assert.equal(TECHNIQUES['sukuna-domain'].label, 'Domain Expansion: Malevolent Shrine')
     assert.match(TECHNIQUES.getsuga.label, /^Getsuga Tensh/)
+  })
+})
+
+describe('per-technique glow', () => {
+  it('relative strengths: Purple hottest, Blue/Red/domains ~2-2.5, idle 1', () => {
+    assert.equal(TECHNIQUES.idle.glowStrength, 1)
+    assert.equal(TECHNIQUES.blue.glowStrength, 2.5)
+    assert.equal(TECHNIQUES.red.glowStrength, 2.5)
+    assert.equal(TECHNIQUES.purple.glowStrength, 4)
+    for (const id of ['gojo-domain', 'sukuna-domain'] as const) {
+      assert.ok(TECHNIQUES[id].glowStrength >= 2 && TECHNIQUES[id].glowStrength <= 2.5, id)
+    }
+    const all = Object.values(TECHNIQUES).map((t) => t.glowStrength)
+    assert.equal(Math.max(...all), TECHNIQUES.purple.glowStrength)
+  })
+
+  it('material state at strength 1 matches the original pool look; hotter is bigger/brighter', () => {
+    const idle = glowMaterialState(1)
+    assert.equal(idle.size, BASE_PARTICLE_SIZE)
+    assert.equal(idle.opacity, 0.95)
+    assert.equal(idle.colorScale, 1)
+    const mid = glowMaterialState(2.5)
+    const hot = glowMaterialState(4)
+    assert.ok(mid.size > idle.size && hot.size > mid.size)
+    assert.ok(mid.colorScale > idle.colorScale && hot.colorScale > mid.colorScale)
+    assert.ok(hot.size < BASE_PARTICLE_SIZE * 4) // sqrt growth, not linear blow-up
+    assert.equal(clampGlowStrength(Number.NaN), 1)
+    assert.equal(clampGlowStrength(99), 5)
+  })
+
+  it('damping eases toward the target without overshoot or popping', () => {
+    assert.equal(dampGlowStrength(1, 4, 0), 1) // no dt, no jump
+    let v = 1
+    for (let i = 0; i < 600; i++) {
+      v = dampGlowStrength(v, 4, 1 / 60)
+      assert.ok(v >= 1 && v <= 4, `overshoot at step ${i}: ${v}`)
+    }
+    assert.ok(Math.abs(v - 4) < 1e-3, `should converge, got ${v}`)
+    // One frame at 60fps moves only a fraction of the gap (no pop).
+    const oneFrame = dampGlowStrength(1, 4, 1 / 60)
+    assert.ok(oneFrame > 1 && oneFrame < 1.3, `one frame moved to ${oneFrame}`)
   })
 })
 
