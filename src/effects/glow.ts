@@ -1,9 +1,10 @@
 /**
  * Per-technique glow intensity.
  *
- * There is no post-processing bloom pass in the scene, so glow is done
- * the cheap equivalent way: the shared particle material's size,
- * opacity, and colour multiplier are driven by a per-technique
+ * Per-technique glow is material-driven (the scene's half-resolution
+ * bloom pass adds a soft halo on top — see scene.ts/perf.ts): the
+ * shared particle material's size, opacity, and colour multiplier are
+ * driven by a per-technique
  * "strength" (registry `glowStrength`: Purple 4, Blue/Red/domains
  * ~2–2.5, idle 1). The scene damps the live strength toward the active
  * technique's target each frame, so transitions ease instead of pop.

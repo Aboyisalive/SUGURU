@@ -1,3 +1,4 @@
+import { cappedPixelRatio } from './perf'
 import type { LandmarkPoint } from './tracking'
 
 /** Standard 21-point hand skeleton connections. */
@@ -27,7 +28,7 @@ export class LandmarkOverlay {
 
   draw(hands: readonly (readonly LandmarkPoint[])[], video: HTMLVideoElement, enabled: boolean): void {
     const { ctx, canvas } = this
-    const dpr = Math.min(window.devicePixelRatio, 2)
+    const dpr = cappedPixelRatio(window.devicePixelRatio) // same 1.5 cap as the renderer
     const cssWidth = canvas.clientWidth
     const cssHeight = canvas.clientHeight
     if (cssWidth === 0 || cssHeight === 0) return // PiP hidden

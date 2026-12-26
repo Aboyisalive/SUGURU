@@ -62,10 +62,20 @@ over it (toggle with **Hide camera**, bottom-left).
 | Naruto (Rasengan / Rasen Shuriken) | **Stubs** — effects exist, gestures disabled in config |
 
 Per-technique glow (the pool material's size/opacity/colour multiplier,
-damped smoothly on every switch — there is no post-processing bloom pass):
-Hollow Purple is the hottest (4), Blue/Red and the domains sit at 2–2.5,
-Getsuga at 2, and idle is neutral at 1. See `glowStrength` in
-[`src/techniques/registry.ts`](src/techniques/registry.ts).
+damped smoothly on every switch, plus a half-resolution bloom pass in
+the scene): Hollow Purple is the hottest (4), Blue/Red and the domains
+sit at 2–2.5, Getsuga at 2, and idle is neutral at 1. See
+`glowStrength` in [`src/techniques/registry.ts`](src/techniques/registry.ts).
+
+**Render performance** (`src/perf.ts`, wired in `src/scene.ts`):
+devicePixelRatio is capped at 1.5 (renderer, bloom composer, overlay,
+point-size cap); bloom runs at half the drawing-buffer resolution
+(its mip chain starts at a quarter); and rendering is deliberately
+paced to **60fps everywhere** — on a 120Hz display every other rAF is
+skipped, so the local experience matches the deployed one. The debug
+panel (Debug button) shows **Render FPS (60 cap)** — actual rendered
+frames/s after pacing — separately from **Tracking FPS** (detector
+updates/s, following the camera).
 
 A "pinch" here means the thumb tip is close to the **index** tip
 (distance / palm length ≲ 0.38) while the thumb is **not** close to the
@@ -144,8 +154,10 @@ src/
   gestures.ts         config-driven gesture detection (matchers, debounce,
                       Purple flick + Getsuga swing state machines)
   overlay.ts          hand skeleton drawn over the webcam PiP only
+  perf.ts             DPR cap, half-res bloom sizing, 60fps frame pacer,
+                      FPS meters (pure, unit-tested)
   scene.ts            black-canvas Three.js scene, one shared particle pool,
-                      technique switching, one-shot lifetimes
+                      half-res bloom, 60fps pacing, technique switching
   techniques/
     types.ts          technique ids
     registry.ts       technique metadata (labels, characters, durations)

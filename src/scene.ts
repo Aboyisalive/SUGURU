@@ -1,13 +1,28 @@
 import * as THREE from 'three'
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js'
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js'
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js'
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { createTechniques, ParticlePool, type EffectContext, type ParticleEffect } from './effects'
 import { dampGlowStrength } from './effects/glow'
 import { TRANSITION_SECONDS } from './effects/transition'
 import { AmbientBackdrop } from './effects/ambientBackdrop'
+import { FramePacer, bloomSize, cappedPixelRatio } from './perf'
 import { TECHNIQUES } from './techniques/registry'
 import type { TechniqueId } from './techniques/types'
 
 const CAMERA_Z = 14
 const CAMERA_FOV = 58
+
+/**
+ * Half-resolution bloom tuning (see perf.ts bloomSize): threshold high
+ * enough that idle's dispersed stars stay near-unchanged and only
+ * bright cores/dense forms halo; strength/radius modest so the sharp
+ * star points keep their hard cores under a soft glow.
+ */
+const BLOOM_STRENGTH = 0.55
+const BLOOM_RADIUS = 0.45
+const BLOOM_THRESHOLD = 0.6
 
 /**
  * Three.js scene on a full black canvas.
@@ -17,9 +32,18 @@ const CAMERA_FOV = 58
  * particles toward them, so techniques morph out of (and back into) the
  * idle starfield. The caller-supplied `tick` runs before each render
  * (camera/tracking/gesture work happens there).
+ *
+ * Render performance (src/perf.ts): devicePixelRatio capped at 1.5,
+ * bloom at half the drawing-buffer resolution, and a deliberate 60fps
+ * frame-pacing cap — rAF keeps running, but frames render at most
+ * 60/s even on 120Hz displays, so local matches deployed everywhere.
  */
 export class Scene {
   private readonly renderer: THREE.WebGLRenderer
+  private readonly composer: EffectComposer
+  private readonly bloomPass: UnrealBloomPass
+  private readonly pixelRatio: number
+  private readonly pacer = new FramePacer()
   private readonly threeScene = new THREE.Scene()
   private readonly camera: THREE.PerspectiveCamera
   private readonly pool: ParticlePool
@@ -67,8 +91,9 @@ export class Scene {
   private slashAge = 0
 
   constructor(canvas: HTMLCanvasElement) {
+    this.pixelRatio = cappedPixelRatio(window.devicePixelRatio)
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false })
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
+    this.renderer.setPixelRatio(this.pixelRatio)
     this.renderer.setClearColor(0x000000, 1) // full black canvas
 
     this.camera = new THREE.PerspectiveCamera(CAMERA_FOV, 1, 0.1, 100)
@@ -78,6 +103,24 @@ export class Scene {
     this.threeScene.add(this.pool.points)
     this.threeScene.add(this.backdrop.group)
     this.techniques = createTechniques(this.pool)
+
+    // Post chain: scene -> half-resolution bloom -> output. OutputPass
+    // owns the final sRGB conversion (no tone mapping is set, matching
+    // the previous direct render). resize() sizes everything; the
+    // bloom pass is re-sized to half the drawing buffer after the
+    // composer, which would otherwise reset it to full size.
+    this.composer = new EffectComposer(this.renderer)
+    this.composer.setPixelRatio(this.pixelRatio)
+    this.composer.addPass(new RenderPass(this.threeScene, this.camera))
+    const bloom = bloomSize(window.innerWidth, window.innerHeight, this.pixelRatio)
+    this.bloomPass = new UnrealBloomPass(
+      new THREE.Vector2(bloom.width, bloom.height),
+      BLOOM_STRENGTH,
+      BLOOM_RADIUS,
+      BLOOM_THRESHOLD,
+    )
+    this.composer.addPass(this.bloomPass)
+    this.composer.addPass(new OutputPass())
 
     this.reducedMotionQuery = typeof window.matchMedia === 'function'
       ? window.matchMedia('(prefers-reduced-motion: reduce)')
@@ -100,6 +143,12 @@ export class Scene {
     this.camera.aspect = width / height
     this.camera.updateProjectionMatrix()
     this.renderer.setSize(width, height)
+    this.composer.setSize(width, height)
+    // Half-resolution bloom: composer.setSize just sized every pass to
+    // the full drawing buffer, so shrink the bloom pass back to half
+    // (its internal mip chain then starts at a quarter — see perf.ts).
+    const bloom = bloomSize(width, height, this.pixelRatio)
+    this.bloomPass.setSize(bloom.width, bloom.height)
     this.halfHeight = Math.tan(THREE.MathUtils.degToRad(CAMERA_FOV / 2)) * CAMERA_Z
     this.halfWidth = this.halfHeight * this.camera.aspect
   }
@@ -159,11 +208,18 @@ export class Scene {
     this.parallaxTargetY = Math.min(1, Math.max(-1, y))
   }
 
-  /** Starts the render loop. `tick(dt)` runs before each render. */
+  /**
+   * Starts the render loop. `tick(dt)` runs before each RENDERED frame.
+   * Deliberate 60fps pacing cap (FramePacer): rAF fires at the display
+   * rate, but tick+render run at most 60/s — on a 120Hz display every
+   * other rAF is skipped, so the experience matches a 60Hz panel and
+   * the deployed build. dt is the real time between rendered frames.
+   */
   start(tick?: (dt: number) => void): void {
     this.clock.start()
-    const loop = (): void => {
+    const loop = (nowMs: number): void => {
       this.raf = requestAnimationFrame(loop)
+      if (!this.pacer.shouldRender(nowMs)) return
       const dt = Math.min(this.clock.getDelta(), 0.05)
       this.elapsed += dt
       this.activeAge += dt
@@ -205,9 +261,9 @@ export class Scene {
       this.updateCamera(dt)
       const rate = this.active.id === 'idle' ? 1.6 : 4.5
       this.pool.update(dt, rate)
-      this.renderer.render(this.threeScene, this.camera)
+      this.composer.render()
     }
-    loop()
+    this.raf = requestAnimationFrame(loop)
   }
 
   /**
@@ -244,6 +300,8 @@ export class Scene {
     this.techniques.clear()
     this.backdrop.dispose()
     this.pool.dispose()
+    this.bloomPass.dispose()
+    this.composer.dispose()
     this.renderer.dispose()
   }
 }

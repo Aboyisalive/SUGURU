@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { IDLE_STAR_SIZE, MAX_POINT_SIZE_PX, glowMaterialState, type GlowMaterialState } from './glow'
 import { clamp01, dampFactor, morphWeight, TRANSITION_SECONDS } from './transition'
+import { cappedPixelRatio } from '../perf'
 
 /**
  * Soft round sprite so points look like glowing motes, not squares.
@@ -67,7 +68,7 @@ export class ParticlePool {
     uMaxPointSize: {
       value:
         MAX_POINT_SIZE_PX *
-        (typeof window !== 'undefined' ? Math.min(window.devicePixelRatio || 1, 2) : 1),
+        (typeof window !== 'undefined' ? cappedPixelRatio(window.devicePixelRatio) : 1),
     },
   }
 

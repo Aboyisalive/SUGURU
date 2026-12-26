@@ -3,6 +3,7 @@ import { startCamera, stopCamera } from './camera'
 import { GestureDetector } from './gestures'
 import type { CandidateInfo } from './gestures'
 import { LandmarkOverlay } from './overlay'
+import { FpsMeter } from './perf'
 import { Scene } from './scene'
 import { TECHNIQUES, techniqueLabel } from './techniques/registry'
 import type { TechniqueId } from './techniques/types'
@@ -36,7 +37,8 @@ const techniqueLabelEl = requireElement<HTMLElement>('technique-label')
 const techniqueCharacterEl = requireElement<HTMLElement>('technique-character')
 const statusLabel = requireElement<HTMLElement>('status-label')
 const statusDot = requireElement<HTMLElement>('status-dot')
-const fpsLabel = requireElement<HTMLElement>('fps-label')
+const renderFpsLabel = requireElement<HTMLElement>('render-fps-label')
+const trackingFpsLabel = requireElement<HTMLElement>('tracking-fps-label')
 const cameraDock = requireElement<HTMLElement>('camera-dock')
 const cameraToggle = requireElement<HTMLButtonElement>('camera-toggle')
 const guideToggle = requireElement<HTMLButtonElement>('guide-toggle')
@@ -92,8 +94,15 @@ let shownCandidate: TechniqueId | null = null
 let debugOn = false
 
 let lastVideoTime = -1
-let frames = 0
-let fpsWindowStart = performance.now()
+// Actual rendered frames/s (after the deliberate 60fps pacing cap in
+// the scene) vs detector updates/s (new camera frames). They differ:
+// render is capped at 60, tracking follows the camera (~30).
+const renderFpsMeter = new FpsMeter(500)
+const trackingFpsMeter = new FpsMeter(500)
+
+function fpsText(fps: number): string {
+  return fps > 0 ? `${Math.round(fps)} fps` : '—'
+}
 
 function setStatus(text: string, state: 'busy' | 'ready' | 'error'): void {
   setText(statusLabel, text)
@@ -137,13 +146,11 @@ function updateDebug(matched: TechniqueId | null, candidate: CandidateInfo | nul
 }
 
 scene.start(() => {
-  frames++
+  // tick runs once per rendered frame (post-cap), so this counts
+  // actual render FPS. Meter text refreshes on its 500ms window;
+  // setText no-ops when unchanged.
   const now = performance.now()
-  if (now - fpsWindowStart >= 500) {
-    setText(fpsLabel, `${Math.round((frames * 1000) / (now - fpsWindowStart))} fps`)
-    frames = 0
-    fpsWindowStart = now
-  }
+  setText(renderFpsLabel, fpsText(renderFpsMeter.record(now)))
 
   if (!tracker.ready || video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) return
   if (video.currentTime === lastVideoTime) return
@@ -151,6 +158,7 @@ scene.start(() => {
 
   const tracked = tracker.detect(video)
   const output = detector.update(tracked, now)
+  setText(trackingFpsLabel, fpsText(trackingFpsMeter.record(now)))
   overlay.draw(output.smoothedHands, video, true)
 
   // Camera parallax follows the (mirrored) hand position while tracked;
