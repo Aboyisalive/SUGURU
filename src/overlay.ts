@@ -53,8 +53,8 @@ export class LandmarkOverlay {
     })
 
     ctx.lineWidth = 2
-    ctx.strokeStyle = 'rgba(125, 249, 255, 0.85)'
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.95)'
+    ctx.strokeStyle = 'rgba(245, 242, 234, 0.55)'
+    ctx.fillStyle = 'rgba(245, 242, 234, 0.95)'
 
     for (const hand of hands) {
       const points = hand.map(toScreen)

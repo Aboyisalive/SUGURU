@@ -1,14 +1,17 @@
 import './style.css'
 import { startCamera, stopCamera } from './camera'
 import { GestureDetector } from './gestures'
+import type { CandidateInfo } from './gestures'
 import { LandmarkOverlay } from './overlay'
 import { Scene } from './scene'
-import { techniqueLabel } from './techniques/registry'
+import { TECHNIQUES, techniqueLabel } from './techniques/registry'
+import type { TechniqueId } from './techniques/types'
 import { HandTracker } from './tracking'
 
 /**
  * Wiring only: camera -> tracker -> gestures -> scene, plus HUD updates.
- * Stage A: layout + idle starfield + PiP skeleton (techniques next).
+ * The detector smooths landmarks internally; the overlay draws the
+ * smoothed hands the classifier actually saw.
  */
 
 function requireElement<T extends HTMLElement>(id: string): T {
@@ -17,14 +20,39 @@ function requireElement<T extends HTMLElement>(id: string): T {
   return el as T
 }
 
+/** Short display name: "Secret Technique: Hollow Purple" -> "Hollow Purple". */
+function shortLabel(id: TechniqueId): string {
+  return TECHNIQUES[id].label.replace(/^[^:]+:\s*/, '')
+}
+
+function setText(el: HTMLElement, text: string): void {
+  if (el.textContent !== text) el.textContent = text
+}
+
 const video = requireElement<HTMLVideoElement>('camera-video')
 const glCanvas = requireElement<HTMLCanvasElement>('gl-canvas')
 const landmarkCanvas = requireElement<HTMLCanvasElement>('landmark-canvas')
 const techniqueLabelEl = requireElement<HTMLElement>('technique-label')
+const techniqueCharacterEl = requireElement<HTMLElement>('technique-character')
 const statusLabel = requireElement<HTMLElement>('status-label')
+const statusDot = requireElement<HTMLElement>('status-dot')
 const fpsLabel = requireElement<HTMLElement>('fps-label')
 const cameraDock = requireElement<HTMLElement>('camera-dock')
 const cameraToggle = requireElement<HTMLButtonElement>('camera-toggle')
+const guideToggle = requireElement<HTMLButtonElement>('guide-toggle')
+const guidePanel = requireElement<HTMLElement>('guide-panel')
+const debugToggle = requireElement<HTMLButtonElement>('debug-toggle')
+const debugPanel = requireElement<HTMLElement>('debug-panel')
+const debugMatched = requireElement<HTMLElement>('debug-matched')
+const debugCandidate = requireElement<HTMLElement>('debug-candidate')
+const debugHold = requireElement<HTMLElement>('debug-hold')
+const debugHands = requireElement<HTMLElement>('debug-hands')
+const debugFeatures = requireElement<HTMLElement>('debug-features')
+const holdMeter = requireElement<HTMLElement>('hold-meter')
+const holdProgress = requireElement<HTMLElement>('hold-progress')
+const holdFill = requireElement<HTMLElement>('hold-fill')
+const candidateLabel = requireElement<HTMLElement>('candidate-label')
+const holdPercent = requireElement<HTMLElement>('hold-percent')
 const errorPanel = requireElement<HTMLElement>('error-panel')
 const errorTitle = requireElement<HTMLElement>('error-title')
 const errorMessage = requireElement<HTMLElement>('error-message')
@@ -32,32 +60,66 @@ requireElement<HTMLButtonElement>('retry-button').addEventListener('click', () =
   window.location.reload()
 })
 
+const guideRows = [...document.querySelectorAll<HTMLElement>('#guide-panel [data-technique]')]
+
 const scene = new Scene(glCanvas)
 const overlay = new LandmarkOverlay(landmarkCanvas)
 const tracker = new HandTracker()
 const detector = new GestureDetector()
-let shownTechnique = scene.currentTechnique
+let shownTechnique: TechniqueId = scene.currentTechnique
+let shownCandidate: TechniqueId | null = null
+let debugOn = false
 
 let lastVideoTime = -1
 let frames = 0
 let fpsWindowStart = performance.now()
 
-function setStatus(text: string): void {
-  statusLabel.textContent = text
+function setStatus(text: string, state: 'busy' | 'ready' | 'error'): void {
+  setText(statusLabel, text)
+  statusDot.dataset.state = state
 }
 
 function showError(title: string, message: string): void {
-  setStatus('failed to start')
+  setStatus('failed to start', 'error')
   errorTitle.textContent = title
   errorMessage.textContent = message
   errorPanel.hidden = false
+}
+
+function updateTechniqueHud(id: TechniqueId): void {
+  setText(techniqueLabelEl, techniqueLabel(id))
+  const character = TECHNIQUES[id].character
+  setText(techniqueCharacterEl, character === '—' ? '' : character)
+  document.documentElement.dataset.technique = id
+  for (const row of guideRows) {
+    row.classList.toggle('is-active', row.dataset.technique === id)
+  }
+}
+
+function updateCandidateHud(id: TechniqueId | null): void {
+  if (id === shownCandidate) return
+  shownCandidate = id
+  for (const row of guideRows) {
+    row.classList.toggle('is-candidate', row.dataset.technique === id)
+  }
+}
+
+function updateDebug(matched: TechniqueId | null, candidate: CandidateInfo | null, hands: number, featuresText: string): void {
+  setText(debugMatched, matched ? techniqueLabel(matched) : '—')
+  setText(debugCandidate, candidate ? shortLabel(candidate.id) : '—')
+  setText(
+    debugHold,
+    candidate ? `${candidate.holdMs} / ${candidate.requiredHoldMs} ms (${Math.round(candidate.progress * 100)}%)` : '—',
+  )
+  setText(debugHands, String(hands))
+  setText(debugFeatures, featuresText)
 }
 
 scene.start(() => {
   frames++
   const now = performance.now()
   if (now - fpsWindowStart >= 500) {
-    fpsLabel.textContent = `${Math.round((frames * 1000) / (now - fpsWindowStart))} fps`
+    setText(fpsLabel, `${Math.round((frames * 1000) / (now - fpsWindowStart))} fps`)
     frames = 0
     fpsWindowStart = now
   }
@@ -67,9 +129,9 @@ scene.start(() => {
   lastVideoTime = video.currentTime
 
   const tracked = tracker.detect(video)
-  overlay.draw(tracked.hands, video, true)
-
   const output = detector.update(tracked, now)
+  overlay.draw(output.smoothedHands, video, true)
+
   for (const event of output.events) {
     if (event.kind === 'purple') scene.setTechnique('purple')
     else if (event.kind === 'getsuga') {
@@ -80,12 +142,45 @@ scene.start(() => {
 
   if (scene.currentTechnique !== shownTechnique) {
     shownTechnique = scene.currentTechnique
-    techniqueLabelEl.textContent = techniqueLabel(shownTechnique)
+    updateTechniqueHud(shownTechnique)
+  }
+
+  setStatus(
+    tracked.hands.length > 0
+      ? `tracking — ${tracked.hands.length} hand${tracked.hands.length > 1 ? 's' : ''}`
+      : 'tracking — show a hand',
+    'ready',
+  )
+
+  updateCandidateHud(output.candidate?.id ?? null)
+  if (output.candidate) {
+    const pct = Math.round(output.candidate.progress * 100)
+    holdMeter.hidden = false
+    holdFill.style.width = `${pct}%`
+    holdProgress.setAttribute('aria-valuenow', String(pct))
+    setText(candidateLabel, `${shortLabel(output.candidate.id)} — hold steady`)
+    setText(holdPercent, `${pct}%`)
+  } else {
+    holdMeter.hidden = true
+  }
+
+  if (debugOn) {
+    const featuresText =
+      output.featureSummary.length === 0
+        ? 'no hands'
+        : output.featureSummary
+            .map(
+              (f) =>
+                `${f.handedness} ext ${f.extended.map((e) => (e ? '1' : '0')).join('')} ` +
+                `thumb:${f.thumbExtended ? 'ext' : 'fold'} indexUp:${f.indexUp ? 'yes' : 'no'} fingersUp:${f.fingersUp ? 'yes' : 'no'}`,
+            )
+            .join('\n')
+    updateDebug(output.matched, output.candidate, tracked.hands.length, featuresText)
   }
 })
 
 async function bootstrap(): Promise<void> {
-  setStatus('requesting camera…')
+  setStatus('requesting camera…', 'busy')
   try {
     await startCamera(video)
   } catch (error) {
@@ -94,7 +189,7 @@ async function bootstrap(): Promise<void> {
     return
   }
 
-  setStatus('loading hand tracker…')
+  setStatus('loading hand tracker…', 'busy')
   try {
     await tracker.init()
   } catch (error) {
@@ -106,7 +201,7 @@ async function bootstrap(): Promise<void> {
     return
   }
 
-  setStatus('tracking — show a hand sign')
+  setStatus('tracking — show a hand', 'ready')
 }
 
 cameraToggle.addEventListener('click', () => {
@@ -116,6 +211,24 @@ cameraToggle.addEventListener('click', () => {
   cameraToggle.setAttribute('aria-pressed', String(!hiding))
   if (hiding) overlay.clear()
 })
+
+guideToggle.addEventListener('click', () => {
+  const opening = guidePanel.hidden !== false
+  guidePanel.hidden = !opening
+  guideToggle.setAttribute('aria-expanded', String(opening))
+})
+
+debugToggle.addEventListener('click', () => {
+  const opening = debugPanel.hidden !== false
+  debugPanel.hidden = !opening
+  debugToggle.setAttribute('aria-pressed', String(opening))
+  debugOn = opening
+})
+
+// Narrow screens start with the guide closed via the inline script in
+// index.html (runs before this bundle, so there's no flash of panel).
+
+updateTechniqueHud(shownTechnique)
 
 window.addEventListener('beforeunload', () => {
   stopCamera(video)

@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-technique="idle">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -9,22 +9,113 @@
   <body>
     <!-- Main canvas: full-screen black, effects render here (not on hands) -->
     <canvas id="gl-canvas"></canvas>
+    <div class="vignette" aria-hidden="true"></div>
 
-    <!-- Technique HUD (original SAT0RU-style centred title, rebuilt) -->
-    <header class="hud hud-top">
-      <h1>SUGURU</h1>
-      <div id="technique-label" class="technique-label">Idle — Starfield</div>
-      <div id="status-label" class="status-label">starting…</div>
+    <!-- Top bar: brand, tracking status, display toggles -->
+    <header class="topbar">
+      <div class="brand-block">
+        <p class="brand">Suguru</p>
+        <p class="tracking-status">
+          <span id="status-dot" class="status-dot" data-state="busy" aria-hidden="true"></span>
+          <span id="status-label">starting…</span>
+        </p>
+      </div>
+      <nav class="hud-controls" aria-label="Display controls">
+        <button id="guide-toggle" type="button" aria-expanded="true" aria-controls="guide-panel">Hand signs</button>
+        <button id="debug-toggle" type="button" aria-pressed="false" aria-controls="debug-panel">Debug</button>
+        <button id="camera-toggle" type="button" aria-pressed="true">Hide camera</button>
+      </nav>
     </header>
 
-    <!-- Controls: kept off the webcam view -->
-    <div class="hud hud-bottom-left">
-      <button id="camera-toggle" type="button" aria-pressed="true">Hide camera</button>
-      <span id="fps-label" class="fps-label"></span>
-    </div>
-    <div class="hud hud-bottom-center">
-      <span class="hint">Right hand, one finger up: Blue · Left hand, one finger up: Red · Clasped hands: Blue+Red · Thumb–middle flick: Purple · Interlaced hands: Domain · Palms together: Shrine · Two fingers sideways + swing: Getsuga</span>
-    </div>
+    <!-- Active technique: the dominant element on screen -->
+    <section class="technique-panel">
+      <p id="technique-character" class="technique-character"></p>
+      <h1 id="technique-label" class="technique-label" aria-live="polite">Idle — Starfield</h1>
+      <div class="technique-rule" aria-hidden="true"></div>
+      <div id="hold-meter" class="hold-meter" hidden>
+        <div
+          id="hold-progress"
+          class="hold-progress"
+          role="progressbar"
+          aria-label="Gesture hold progress"
+          aria-valuemin="0"
+          aria-valuemax="100"
+          aria-valuenow="0"
+        >
+          <div id="hold-fill" class="hold-fill"></div>
+        </div>
+        <p class="hold-row">
+          <span id="candidate-label">Hold the sign…</span>
+          <span id="hold-percent" class="hold-percent">0%</span>
+        </p>
+      </div>
+    </section>
+
+    <!-- Gesture guide: implemented signs only; Naruto/Bankai are not designed yet -->
+    <aside id="guide-panel" class="guide-panel" aria-label="Hand signs">
+      <h2 class="panel-title">Hand signs</h2>
+      <ul class="guide-list">
+        <li data-technique="blue">
+          <span class="guide-name">Blue</span>
+          <span class="guide-sign">Right hand, index finger up</span>
+        </li>
+        <li data-technique="red">
+          <span class="guide-name">Red</span>
+          <span class="guide-sign">Left hand, index finger up</span>
+        </li>
+        <li data-technique="blue-red">
+          <span class="guide-name">Blue + Red</span>
+          <span class="guide-sign">Clasp hands — fist over open hand</span>
+        </li>
+        <li data-technique="purple">
+          <span class="guide-name">Hollow Purple</span>
+          <span class="guide-sign">Thumb taps middle fingertip, then flick apart</span>
+        </li>
+        <li data-technique="sukuna-domain">
+          <span class="guide-name">Malevolent Shrine</span>
+          <span class="guide-sign">Palms pressed together, fingers up</span>
+        </li>
+        <li data-technique="gojo-domain">
+          <span class="guide-name">Infinite Void</span>
+          <span class="guide-sign">Fingers interlaced, fingertips up</span>
+        </li>
+        <li data-technique="getsuga">
+          <span class="guide-name">Getsuga Tenshō</span>
+          <span class="guide-sign">Two fingers sideways, then swing</span>
+        </li>
+        <li class="is-soon" aria-disabled="true">
+          <span class="guide-name">Bankai</span>
+          <span class="guide-sign">Coming soon</span>
+        </li>
+        <li class="is-soon" aria-disabled="true">
+          <span class="guide-name">Rasengan</span>
+          <span class="guide-sign">Coming soon</span>
+        </li>
+        <li class="is-soon" aria-disabled="true">
+          <span class="guide-name">Rasen Shuriken</span>
+          <span class="guide-sign">Coming soon</span>
+        </li>
+      </ul>
+      <p class="guide-note">Hold a sign steady until the bar fills. Let go to return to the starfield.</p>
+    </aside>
+
+    <!-- Recognition debug readout (machine data, hence mono) -->
+    <aside id="debug-panel" class="debug-panel" aria-label="Recognition debug" hidden>
+      <h2 class="panel-title">Debug</h2>
+      <dl class="debug-grid">
+        <dt>Detected</dt>
+        <dd id="debug-matched">—</dd>
+        <dt>Candidate</dt>
+        <dd id="debug-candidate">—</dd>
+        <dt>Hold</dt>
+        <dd id="debug-hold">—</dd>
+        <dt>Hands</dt>
+        <dd id="debug-hands">0</dd>
+        <dt>FPS</dt>
+        <dd id="fps-label">—</dd>
+      </dl>
+      <pre id="debug-features" class="debug-features">no hands</pre>
+    </aside>
 
     <!-- Webcam PiP, bottom-right corner. Only the feed + hand skeleton live here. -->
     <div id="camera-dock">
@@ -39,6 +130,14 @@
       <button id="retry-button" type="button">Try again</button>
     </div>
 
+    <script>
+      // Narrow screens: guide is a bottom sheet over the camera view, so
+      // start closed. Runs at parse time, before the module bundle loads.
+      if (window.matchMedia('(max-width: 760px)').matches) {
+        document.getElementById('guide-panel').hidden = true
+        document.getElementById('guide-toggle').setAttribute('aria-expanded', 'false')
+      }
+    </script>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>
